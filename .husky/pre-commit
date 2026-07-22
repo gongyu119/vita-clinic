@@ -1,0 +1,1 @@
+npx lint-staged  //提交前，运行 lint-staged。
