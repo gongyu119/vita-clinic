@@ -5,12 +5,9 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
-    // 避免云同步/杀软短时间连写同一批文件时，Vite 误判反复 full reload
+    // 忽略配置文件误触，避免开发服务器无故重启
     watch: {
-      awaitWriteFinish: {
-        stabilityThreshold: 800,
-        pollInterval: 100,
-      },
+      ignored: ['**/vite.config.*', '**/ticket-server/target/**'],
     },
     proxy: {
       // 我的随访（登录 + 个人问诊/问答历史）→ Java；其余 → Koa
