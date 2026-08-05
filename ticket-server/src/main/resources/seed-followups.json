@@ -1,0 +1,323 @@
+[
+  {
+    "title": "夜间咳嗽是否要急诊",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "与小维讨论干咳伴低热，建议先观察并识别红旗症状。",
+    "status": "DONE",
+    "daysAgo": 1,
+    "messages": [
+      { "role": "user", "content": "这两天夜里反复干咳，有点低烧，要不要去急诊？" },
+      {
+        "role": "assistant",
+        "content": "若无呼吸困难、胸痛或持续高热，可先居家观察补水；出现喘息、口唇发紫或高热不退请尽快就医。"
+      }
+    ]
+  },
+  {
+    "title": "晨峰血压偏高随访",
+    "kind": "HOSPITAL",
+    "hospital": "市第一人民医院",
+    "department": "心内科门诊",
+    "summary": "门诊建议家庭血压监测 7 天，下次复诊带记录。",
+    "status": "FOLLOWING",
+    "daysAgo": 2,
+    "messages": [
+      { "role": "user", "content": "早上血压 148/92，下午又正常，要紧吗？" },
+      {
+        "role": "assistant",
+        "content": "单次升高不等于失控，但晨峰偏高值得记录。建议连测数天晨间血压并带给医生。"
+      },
+      { "role": "user", "content": "心内科医生让我回家早晚各测一次。" }
+    ]
+  },
+  {
+    "title": "体检 ALT 轻度升高",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "科普解读轻度转氨酶升高的常见原因与复检建议。",
+    "status": "DONE",
+    "daysAgo": 3,
+    "messages": [
+      { "role": "user", "content": "体检写 ALT 偏高一点点，是不是肝坏了？" },
+      {
+        "role": "assistant",
+        "content": "轻度升高常见于熬夜、饮酒或脂肪肝影响，不等于肝硬化。建议复检并回顾作息。"
+      }
+    ]
+  },
+  {
+    "title": "口腔溃疡超过两周",
+    "kind": "HOSPITAL",
+    "hospital": "口腔专科医院",
+    "department": "黏膜科",
+    "summary": "就诊排除创伤性溃疡，医嘱局部用药与忌辛辣。",
+    "status": "DONE",
+    "daysAgo": 4,
+    "messages": [
+      { "role": "user", "content": "舌头边溃疡快两周了还不好。" },
+      {
+        "role": "assistant",
+        "content": "超过两周建议口腔科面诊。先避免刺激性食物，观察有无发热或淋巴结肿大。"
+      }
+    ]
+  },
+  {
+    "title": "失眠两周求助",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "讨论睡眠卫生：固定起床、减少睡前屏幕。",
+    "status": "FOLLOWING",
+    "daysAgo": 5,
+    "messages": [
+      { "role": "user", "content": "连续两周入睡困难，白天很困。" },
+      {
+        "role": "assistant",
+        "content": "可先固定起床时间，睡前一小时减少屏幕和咖啡因。若持续加重建议门诊评估。"
+      }
+    ]
+  },
+  {
+    "title": "感冒用药是否叠加",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "提醒阅读说明书，避免重复成分感冒药。",
+    "status": "DONE",
+    "daysAgo": 6,
+    "messages": [
+      { "role": "user", "content": "已经吃了复方感冒药，还能再吃布洛芬吗？" },
+      {
+        "role": "assistant",
+        "content": "先看说明书成分，避免重复解热镇痛。发热明显时可按说明间隔使用，不确定请问药师。"
+      }
+    ]
+  },
+  {
+    "title": "糖尿病复诊备忘",
+    "kind": "HOSPITAL",
+    "hospital": "市中心医院",
+    "department": "内分泌科",
+    "summary": "复诊携带血糖本与近期饮食记录。",
+    "status": "FOLLOWING",
+    "daysAgo": 7,
+    "messages": [
+      { "role": "user", "content": "下周内分泌复诊要准备什么？" },
+      {
+        "role": "assistant",
+        "content": "建议带血糖监测记录、目前用药清单和近期不适。不要擅自停药。"
+      }
+    ]
+  },
+  {
+    "title": "儿童发热观察",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "说明退热指征与需急诊的危险信号。",
+    "status": "DONE",
+    "daysAgo": 8,
+    "messages": [
+      { "role": "user", "content": "孩子 38.5℃，精神还可以，要马上去医院吗？" },
+      {
+        "role": "assistant",
+        "content": "精神可、无抽搐可先物理降温与观察；若持续高热、嗜睡或皮疹加重请及时就诊。"
+      }
+    ]
+  },
+  {
+    "title": "膝关节隐痛",
+    "kind": "HOSPITAL",
+    "hospital": "骨科医院",
+    "department": "运动医学门诊",
+    "summary": "建议减少剧烈运动，必要时影像评估。",
+    "status": "FOLLOWING",
+    "daysAgo": 9,
+    "messages": [
+      { "role": "user", "content": "上下楼膝盖隐痛一周了。" },
+      {
+        "role": "assistant",
+        "content": "先减少负重运动，冰敷休息。若肿胀、卡住感或夜间痛醒，建议骨科就诊。"
+      }
+    ]
+  },
+  {
+    "title": "皮疹是否过敏",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "区分轻度过敏与需急诊的广泛皮疹。",
+    "status": "DONE",
+    "daysAgo": 10,
+    "messages": [
+      { "role": "user", "content": "手臂起红疹发痒，没有喘。" },
+      {
+        "role": "assistant",
+        "content": "可能是接触或食物相关刺激。避免抓挠；若出现呼吸困难、面部肿胀请急诊。"
+      }
+    ]
+  },
+  {
+    "title": "胃镜检查前咨询",
+    "kind": "HOSPITAL",
+    "hospital": "市第一人民医院",
+    "department": "消化内科",
+    "summary": "确认禁食要求与抗凝药物沟通事项。",
+    "status": "FOLLOWING",
+    "daysAgo": 11,
+    "messages": [
+      { "role": "user", "content": "下周做胃镜，今天还能吃晚饭吗？" },
+      {
+        "role": "assistant",
+        "content": "请严格按医院通知禁食禁水。正在服用的抗凝药务必提前告知医生。"
+      }
+    ]
+  },
+  {
+    "title": "疫苗接种后不适",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "解释常见局部反应与需就医情形。",
+    "status": "DONE",
+    "daysAgo": 12,
+    "messages": [
+      { "role": "user", "content": "疫苗打完胳膊酸痛发热 37.8。" },
+      {
+        "role": "assistant",
+        "content": "常见短期反应。多休息补水；若高热不退、皮疹或呼吸不适请就医。"
+      }
+    ]
+  },
+  {
+    "title": "孕期感冒能不能吃药",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "强调孕期用药需医生评估，勿自行叠加。",
+    "status": "DONE",
+    "daysAgo": 13,
+    "messages": [
+      { "role": "user", "content": "怀孕了有点感冒，能吃感冒药吗？" },
+      {
+        "role": "assistant",
+        "content": "孕期用药需产科或药师指导，不要自行购买复方感冒药。先休息补水并咨询医生。"
+      }
+    ]
+  },
+  {
+    "title": "术后伤口换药",
+    "kind": "HOSPITAL",
+    "hospital": "市中心医院",
+    "department": "普通外科",
+    "summary": "按医嘱隔日换药，观察红肿渗液。",
+    "status": "FOLLOWING",
+    "daysAgo": 14,
+    "messages": [
+      { "role": "user", "content": "阑尾炎术后第三天，伤口有点渗液正常吗？" },
+      {
+        "role": "assistant",
+        "content": "少量淡红渗液可能见于早期，若增多、发臭、红肿扩散或发热，尽快复诊。"
+      }
+    ]
+  },
+  {
+    "title": "血脂报告解读",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "白话解释 LDL 偏高与生活方式调整。",
+    "status": "DONE",
+    "daysAgo": 15,
+    "messages": [
+      { "role": "user", "content": "化验单 LDL 偏高，要马上吃药吗？" },
+      {
+        "role": "assistant",
+        "content": "是否用药由医生结合危险因素决定。可先从饮食运动调整，并按医嘱复查。"
+      }
+    ]
+  },
+  {
+    "title": "偏头痛发作记录",
+    "kind": "HOSPITAL",
+    "hospital": "神经专科医院",
+    "department": "神经内科",
+    "summary": "记录诱发因素，复诊评估预防方案。",
+    "status": "FOLLOWING",
+    "daysAgo": 16,
+    "messages": [
+      { "role": "user", "content": "偏头痛又犯了，怕光想吐。" },
+      {
+        "role": "assistant",
+        "content": "到暗处休息，按既往医嘱用药。若症状与以往明显不同或出现肢体无力，请急诊。"
+      }
+    ]
+  },
+  {
+    "title": "过敏性鼻炎季节",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "鼻喷激素使用要点与避雷事项。",
+    "status": "DONE",
+    "daysAgo": 17,
+    "messages": [
+      { "role": "user", "content": "一到春天就打喷嚏流鼻涕。" },
+      {
+        "role": "assistant",
+        "content": "像季节性过敏性鼻炎。可按医嘱使用鼻喷剂，减少花粉暴露；持续加重看耳鼻喉。"
+      }
+    ]
+  },
+  {
+    "title": "尿检潜血复查",
+    "kind": "HOSPITAL",
+    "hospital": "市第一人民医院",
+    "department": "肾内科",
+    "summary": "两周后复查尿常规，多饮水观察。",
+    "status": "FOLLOWING",
+    "daysAgo": 18,
+    "messages": [
+      { "role": "user", "content": "体检尿潜血一个加号。" },
+      {
+        "role": "assistant",
+        "content": "单次阳性需结合复查。多饮水，按医院安排复检；若血尿肉眼可见请尽快就诊。"
+      }
+    ]
+  },
+  {
+    "title": "焦虑失眠与呼吸练习",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "介绍放松呼吸，必要时心理科评估。",
+    "status": "DONE",
+    "daysAgo": 19,
+    "messages": [
+      { "role": "user", "content": "总觉得心慌睡不着，是不是大病？" },
+      {
+        "role": "assistant",
+        "content": "焦虑也可引起心慌失眠。可先学腹式呼吸；若持续影响生活，建议心理科或心内科排查。"
+      }
+    ]
+  },
+  {
+    "title": "颈椎不适居家建议",
+    "kind": "LLM_CHAT",
+    "hospital": null,
+    "department": null,
+    "summary": "久坐拉伸与红旗症状提醒。",
+    "status": "DONE",
+    "daysAgo": 20,
+    "messages": [
+      { "role": "user", "content": "低头办公脖子僵硬到手麻。" },
+      {
+        "role": "assistant",
+        "content": "先调整屏幕高度、定时活动。若手麻加重、行走不稳或夜间痛醒，建议骨科/康复科就诊。"
+      }
+    ]
+  }
+]

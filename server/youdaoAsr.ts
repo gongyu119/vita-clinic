@@ -65,8 +65,20 @@ type YoudaoSegment = {
   seg_id?: number
   st?: {
     sentence?: string
-    partial?: boolean
+    /** true = 中间结果；也可用 type：0 最终 / 1 中间 */
+    partial?: boolean | string
+    type?: number | string
   }
+}
+
+/** 有道：type 0=最终，1=中间；partial true=中间 */
+function isPartialResult(st: YoudaoSegment['st']): boolean {
+  if (!st) return false
+  if (st.type === 1 || st.type === '1') return true
+  if (st.type === 0 || st.type === '0') return false
+  if (st.partial === true || st.partial === 'true') return true
+  if (st.partial === false || st.partial === 'false') return false
+  return false
 }
 
 type YoudaoMessage = {
@@ -114,7 +126,7 @@ export function parseYoudaoAsrMessage(raw: string): {
     .map((item, index) => ({
       segId: item.seg_id ?? index,
       sentence: item.st?.sentence?.trim() ?? '',
-      partial: Boolean(item.st?.partial),
+      partial: isPartialResult(item.st),
     }))
     .filter((item) => item.sentence)
 

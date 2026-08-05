@@ -1,18 +1,39 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+
+:root {
+  --bg: #eef5fb;
+  --bg-soft: #f7fbfe;
+  --panel: #ffffff;
+  --ink: #1a3550;
+  --ink-soft: #5b7a94;
+  --muted: #8aa0b4;
+  --line: #d7e6f2;
+  --primary: #1f6fbf;
+  --primary-deep: #155a9c;
+  --accent: #2f9ed8;
+  --accent-soft: #e3f3fc;
+  --danger: #e25b6a;
+  --shadow: 0 10px 28px rgba(31, 86, 140, 0.08);
+}
+
 * {
   box-sizing: border-box;
 }
+
 body {
   margin: 0;
   min-width: 320px;
-  background: #071426;
-  color: #eaf4ff;
-  font-family: Manrope, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: 'IBM Plex Sans', 'DM Sans', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
+
 button,
 input {
   font: inherit;
 }
+
 button {
   cursor: pointer;
 }

@@ -1,0 +1,7 @@
+file 'C:/Users/gongyu/Desktop/周考1任务/public/videos/_narration_parts/seg-0.wav'
+file 'C:/Users/gongyu/Desktop/周考1任务/public/videos/_narration_parts/seg-1.wav'
+file 'C:/Users/gongyu/Desktop/周考1任务/public/videos/_narration_parts/seg-2.wav'
+file 'C:/Users/gongyu/Desktop/周考1任务/public/videos/_narration_parts/seg-3.wav'
+file 'C:/Users/gongyu/Desktop/周考1任务/public/videos/_narration_parts/seg-4.wav'
+file 'C:/Users/gongyu/Desktop/周考1任务/public/videos/_narration_parts/seg-5.wav'
+file 'C:/Users/gongyu/Desktop/周考1任务/public/videos/_narration_parts/seg-6.wav'

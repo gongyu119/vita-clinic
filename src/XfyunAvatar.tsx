@@ -18,7 +18,12 @@ function formatSdkError(error: unknown) {
     return [detail.name, detail.code, detail.message].filter(Boolean).join(' | ')
   }
   if (typeof error === 'object' && error !== null) {
-    const detail = error as { code?: string | number; message?: string; reason?: string; type?: string }
+    const detail = error as {
+      code?: string | number
+      message?: string
+      reason?: string
+      type?: string
+    }
     return [detail.type, detail.code, detail.message, detail.reason].filter(Boolean).join(' | ')
   }
   return String(error)
@@ -33,8 +38,10 @@ const config = {
   apiKey: import.meta.env.VITE_XFYUN_API_KEY,
   apiSecret: import.meta.env.VITE_XFYUN_API_SECRET,
   // 浏览器直连讯飞的 WebSocket 地址
-  serverUrl: import.meta.env.VITE_XFYUN_SERVER_URL || 'wss://avatar.cn-huadong-1.xf-yun.com/v1/interact',
-  sceneId: import.meta.env.VITE_XFYUN_SERVICE_ID,
+  serverUrl:
+    import.meta.env.VITE_XFYUN_SERVER_URL || 'wss://avatar.cn-huadong-1.xf-yun.com/v1/interact',
+  // 场景 ID 与服务 ID 不同时用 VITE_XFYUN_SCENE_ID；否则用服务 ID
+  sceneId: import.meta.env.VITE_XFYUN_SCENE_ID || import.meta.env.VITE_XFYUN_SERVICE_ID,
   avatarId: import.meta.env.VITE_XFYUN_AVATAR_ID,
   vcn: import.meta.env.VITE_XFYUN_VCN,
 }
@@ -58,7 +65,12 @@ export default function XfyunAvatar({ onReady, onError, onConfig }: Props) {
       return
     }
 
-    onConfig({ appId: config.appId, sceneId: config.sceneId, avatarId: config.avatarId, vcn: config.vcn })
+    onConfig({
+      appId: config.appId,
+      sceneId: config.sceneId,
+      avatarId: config.avatarId,
+      vcn: config.vcn,
+    })
 
     // 组件卸载后置 true，避免异步回调还去改状态/调 onReady
     let disposed = false
@@ -88,31 +100,56 @@ export default function XfyunAvatar({ onReady, onError, onConfig }: Props) {
     avatar.on(SDKEvents.error, handleError)
     player.on(PlayerEvents.error, handleError)
 
-    // ① 鉴权：告诉 SDK 连哪、用哪套 Key
+    // ① 鉴权：告诉 SDK 连哪、用哪套 Key（sceneId 必传，否则会 11203）
     avatar.setApiInfo({
       serverUrl: config.serverUrl,
       appId: config.appId,
       apiKey: config.apiKey,
       apiSecret: config.apiSecret,
+      sceneId: config.sceneId,
     })
 
-    // ② 会话参数：推流协议、形象尺寸、默认音色和语速
+    // ② 会话参数：透明背景必须 protocol=xrtc + alpha=1（仅 xrtc 支持）
     avatar.setGlobalParams({
-      stream: { protocol: 'xrtc', bitrate: 1_000_000, fps: 25, alpha: 0 },
+      stream: { protocol: 'xrtc', bitrate: 1_000_000, fps: 25, alpha: 1 },
       avatar: { avatar_id: config.avatarId, width: 720, height: 1280 },
       // speed: 0–100，50 比较自然
       tts: { vcn: config.vcn, speed: 50 },
+      // 打开动作状态回调，保证 writeCmd('action') 能驱动并回传
+      avatar_dispatch: {
+        interactive_mode: 1,
+        enable_action_status: 1,
+        content_analysis: 0,
+      },
     })
 
-    // SDK 会异步往 wrapper 里塞 <video>；用 MutationObserver 等到节点出现再播
+    // alpha 模式：SDK 藏起 <video>，用 <canvas> 合成透明人像；非 alpha 则直接播 video
     const observer = new MutationObserver(() => {
       const video = wrapper.querySelector('video')
-      if (!video) return
-      // 第一次真正出画面时再 reveal（只触发一次）
-      video.addEventListener('playing', reveal, { once: true })
+      const canvas = wrapper.querySelector('canvas')
+
+      // 出现 canvas ≈ 云端给了 alpha 流，以 canvas 为准再 reveal
+      if (canvas && !canvas.dataset.xfyunBound) {
+        canvas.dataset.xfyunBound = '1'
+        console.info('[xfyun] alpha canvas ready（透明通道合成已启动）')
+        requestAnimationFrame(reveal)
+      }
+
+      if (!video || video.dataset.xfyunBound) return
+      video.dataset.xfyunBound = '1'
       video.autoplay = true
-      video.playsInline = true // 移动端尽量内联播放，避免全屏打断
-      void video.play().catch(() => undefined) // 浏览器拦截自动播放时忽略
+      video.playsInline = true
+      video.addEventListener(
+        'playing',
+        () => {
+          const alphaOn = Boolean(wrapper.querySelector('canvas'))
+          console.info('[xfyun] video playing', { alphaOn })
+          // 无 canvas 时说明没走到 alpha 合成，仍用 video 画面
+          if (!alphaOn) reveal()
+        },
+        { once: true },
+      )
+      void video.play().catch(() => undefined)
     })
     observer.observe(wrapper, { childList: true, subtree: true })
 
@@ -132,11 +169,6 @@ export default function XfyunAvatar({ onReady, onError, onConfig }: Props) {
   // 这个空 div 就是数字人的「舞台」；画面由 SDK 往里插入
   return <div ref={wrapperRef} className="xfyun-avatar" aria-label="讯飞在线数字人" />
 }
-
-
-
-
-
 
 // 这个文件就干一件事：把讯飞数字人连上，并显示在页面上。
 

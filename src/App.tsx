@@ -1,40 +1,235 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ChangeEvent, FormEvent, PointerEvent as ReactPointerEvent } from 'react'
 import * as THREE from 'three'
 import XfyunAvatar from './XfyunAvatar'
+import AgentsPage from './AgentsPage'
+import RecordsPage from './RecordsPage'
+import ExhibitionHallPage from './ExhibitionHallPage'
+import TicketsPage from './TicketsPage'
+import NotificationPanel from './NotificationPanel'
+import AccountMenu from './AccountMenu'
 import type AvatarPlatform from './sdk/index.js'
 import { startYoudaoAsr, type YoudaoAsrSession } from './youdaoAsrClient'
+import ControlPanel from './ControlPanel'
+import { DEFAULT_TTS, type TtsParams } from './ttsParams'
+import { AVATAR_ACTIONS, AVATAR_ACTION_OPTIONS, type AvatarActionId } from './avatarActions'
+import {
+  buildHallConsultPrompt,
+  matchHallExhibits,
+  matchVideoChapters,
+  parseHallTourIntent,
+  type HallExhibitLink,
+  type VideoChapterLink,
+} from './crossLinks'
+import { syncConsultSessionToFollowup } from './followupSync'
 import './App.css'
+import './ControlPanel.css'
 
-type ChatMessage = { id: string; role: 'user' | 'assistant'; text: string }
+const nowMs = () => Date.now()
+const randomIndex = (length: number) => Math.floor(Math.random() * length)
+
+type AppPage = 'consult' | 'agents' | 'records' | 'hall' | 'tickets'
+type PageTransition = 'forward' | 'back' | 'fade'
+
+const PAGE_ORDER: AppPage[] = ['consult', 'records', 'agents', 'hall', 'tickets']
+const PAGE_TABS: { id: AppPage; label: string }[] = [
+  { id: 'consult', label: '数字人问诊' },
+  { id: 'records', label: '科普视频' },
+  { id: 'agents', label: '我的智能体' },
+  { id: 'hall', label: '3D展厅' },
+  { id: 'tickets', label: '诊疗档案' },
+]
+const PAGE_SESSION_KEY = 'vita_app_page'
+const AVATAR_ACTIVE_KEY = 'vita_avatar_active'
+
+function isAppPage(value: string | null | undefined): value is AppPage {
+  return !!value && (PAGE_ORDER as string[]).includes(value)
+}
+
+/** 控制台「断开虚拟人」后记住选择，避免刷新/切回问诊页又自动连上计费 */
+function readAvatarActivePreference(): boolean {
+  try {
+    const raw = localStorage.getItem(AVATAR_ACTIVE_KEY)
+    if (raw === '0' || raw === 'false') return false
+    if (raw === '1' || raw === 'true') return true
+  } catch {
+    /* ignore */
+  }
+  return true
+}
+
+function persistAvatarActive(active: boolean) {
+  try {
+    localStorage.setItem(AVATAR_ACTIVE_KEY, active ? '1' : '0')
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 仅用 sessionStorage 记住当前页（不改 URL）；开发服被误触发整页刷新后可回到原页 */
+function readInitialPage(): AppPage {
+  if (typeof window === 'undefined') return 'consult'
+  // 清掉历史上误加的 hash，地址栏保持 localhost:5173
+  if (window.location.hash) {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  }
+  try {
+    const saved = sessionStorage.getItem(PAGE_SESSION_KEY)
+    if (isAppPage(saved)) return saved
+  } catch {
+    /* ignore */
+  }
+  return 'consult'
+}
+
+function persistPage(next: AppPage) {
+  try {
+    sessionStorage.setItem(PAGE_SESSION_KEY, next)
+  } catch {
+    /* ignore */
+  }
+}
+
+type ChatMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  image?: string
+  followups?: string[]
+  videoLinks?: VideoChapterLink[]
+  hallLinks?: HallExhibitLink[]
+  at: number
+}
+
+type ConsultSession = {
+  id: string
+  title: string
+  messages: ChatMessage[]
+  createdAt: number
+  updatedAt: number
+}
+
 type Viseme = { time: number; value: number }
 
-// These IDs must be copied from the action panel for the current avatar.
-// Keep the list here so idle and answer actions use the same source.
-//数字人的随机动作
-const AVATAR_ACTIONS = [
-  'A_LH_jieshao_O',
-  'A_LH_please_O',
-  'A_LH_Show_left_O',
-  'A_RH_encourage_O',
-  'A_RH_introduced1_O',
-  'A_RH_introduced2_O_1',
-  'A_RH_ok_O',
-  'A_RH_please1_O',
-  'A_RH_sit_emphasize_O',
-  'A_RLH_welcome_O'
-] as const
+const MAX_CONSULT_SESSIONS = 12
 
-type AvatarActionId = (typeof AVATAR_ACTIONS)[number]
+type ApiContentPart =
+  { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
 
 // WebAudio 的实际出声通常会比 currentTime 略晚，提前口型时间进行补偿。
 // 正值表示口型提前；可根据设备和浏览器实测调整，建议范围 0.04～0.12 秒。
 const VISEME_AUDIO_OFFSET_SECONDS = 0.22
 
+const PREVIEW_SPEECH = '您好，我是科普助手小维。您可以调节语速、语调和音量后再次试听。'
+const DEFAULT_IMAGE_PROMPT = '请帮我看看这张图片里的内容，并给出健康相关建议。'
+
+function formatMessageTime(at: number) {
+  return new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(at))
+}
+
+function formatSessionStamp(at: number) {
+  const date = new Date(at)
+  const now = new Date()
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const startOfThatDay = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const dayDiff = Math.round((startOfToday - startOfThatDay) / 86_400_000)
+  if (dayDiff === 0) return formatMessageTime(at)
+  if (dayDiff === 1) return '昨天'
+  if (dayDiff < 7) return `${dayDiff}天前`
+  return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(date)
+}
+
+function hasUserDialog(messages: ChatMessage[]) {
+  return messages.some((item) => item.role === 'user')
+}
+
+function sessionTitleFromMessages(messages: ChatMessage[]) {
+  const firstUser = messages.find((item) => item.role === 'user' && item.text.trim())
+  if (!firstUser) return '新问诊'
+  const text = firstUser.text.trim()
+  return text.length > 18 ? `${text.slice(0, 18)}…` : text
+}
+
+/** 问诊成功后同步到 Java「我的随访」（未登录则跳过） */
+function syncSessionToJava(sessionId: string, sessionMessages: ChatMessage[], titleHint?: string) {
+  const payloadMessages = sessionMessages
+    .filter((item) => item.text.trim() && item.text !== '__generating__')
+    .map((item) => ({
+      role: item.role as 'user' | 'assistant',
+      content: item.text,
+    }))
+  const title =
+    titleHint && titleHint !== '新问诊' ? titleHint : sessionTitleFromMessages(sessionMessages)
+  const lastAssistant = [...sessionMessages].reverse().find((item) => item.role === 'assistant')
+  const summaryRaw = lastAssistant?.text?.replace(/\s+/g, ' ').trim() ?? ''
+  void syncConsultSessionToFollowup({
+    sourceSessionId: sessionId,
+    title,
+    summary: summaryRaw.length > 36 ? `${summaryRaw.slice(0, 36)}…` : summaryRaw,
+    messages: payloadMessages,
+  })
+}
+
+/** 压缩图片再转 data URL，控制 WebSocket 体积 */
+function fileToCompressedDataUrl(file: File, maxEdge = 1280, quality = 0.82): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file)
+    const image = new Image()
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl)
+      const scale = Math.min(1, maxEdge / Math.max(image.width, image.height))
+      const width = Math.max(1, Math.round(image.width * scale))
+      const height = Math.max(1, Math.round(image.height * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        reject(new Error('无法处理图片'))
+        return
+      }
+      ctx.drawImage(image, 0, 0, width, height)
+      resolve(canvas.toDataURL('image/jpeg', quality))
+    }
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      reject(new Error('图片读取失败'))
+    }
+    image.src = objectUrl
+  })
+}
+
+function toApiContent(message: ChatMessage, includeImage: boolean): string | ApiContentPart[] {
+  if (includeImage && message.image) {
+    const text = message.text.trim() || DEFAULT_IMAGE_PROMPT
+    return [
+      { type: 'text', text },
+      { type: 'image_url', image_url: { url: message.image } },
+    ]
+  }
+  return message.image && !message.text.trim() ? '[用户上传了一张图片]' : message.text
+}
+
 const welcome: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
   text: '您好，我是小维医疗助手。可以和我聊聊症状、用药或健康管理问题。',
+  at: nowMs(),
+}
+
+function createConsultSession(): ConsultSession {
+  const now = nowMs()
+  return {
+    id: crypto.randomUUID(),
+    title: '新问诊',
+    messages: [{ ...welcome, id: crypto.randomUUID(), at: now }],
+    createdAt: now,
+    updatedAt: now,
+  }
 }
 
 function useAvatar(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
@@ -111,23 +306,115 @@ function useAvatar(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
 function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
-  const [messages, setMessages] = useState<ChatMessage[]>([welcome])
+  const [sessions, setSessions] = useState<ConsultSession[]>(() => [createConsultSession()])
+  const [activeSessionId, setActiveSessionId] = useState(sessions[0].id)
   const [input, setInput] = useState('')
+  const [pendingImage, setPendingImage] = useState<string | null>(null)
   const [status, setStatus] = useState<'ready' | 'thinking' | 'speaking'>('ready')
   const [recording, setRecording] = useState(false)
   const [xfyunError, setXfyunError] = useState('')
   const [xfyunConfig, setXfyunConfig] = useState('')
+  const [controlOpen, setControlOpen] = useState(false)
+  const [lipPreview, setLipPreview] = useState(false)
+  const [avatarActive, setAvatarActive] = useState(() => readAvatarActivePreference())
+  const [avatarMountKey, setAvatarMountKey] = useState(0)
+  const [avatarConnected, setAvatarConnected] = useState(false)
+  const [selectedAction, setSelectedAction] = useState<AvatarActionId | ''>('')
+  const [tts, setTts] = useState<TtsParams>(DEFAULT_TTS)
+  const [actionStatus, setActionStatus] = useState('')
+  const [page, setPage] = useState<AppPage>(() => readInitialPage())
+  const [pageKey, setPageKey] = useState(0)
+  const [pageTransition, setPageTransition] = useState<PageTransition>('fade')
+  const [navPill, setNavPill] = useState({ left: 4, width: 0 })
+  const [videoStartAt, setVideoStartAt] = useState<number | undefined>(undefined)
+  const [hallFocusId, setHallFocusId] = useState<string | undefined>(undefined)
+  const [noticeOpen, setNoticeOpen] = useState(false)
+  const [noticeUnread, setNoticeUnread] = useState(0)
+  const [chatMenuOpen, setChatMenuOpen] = useState(false)
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
+  const [renameOpen, setRenameOpen] = useState(false)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [shareHint, setShareHint] = useState('')
+  const chatMenuRef = useRef<HTMLDivElement | null>(null)
+  const renameInputRef = useRef<HTMLInputElement | null>(null)
+  const navRef = useRef<HTMLElement | null>(null)
+  const navBtnRefs = useRef<Partial<Record<AppPage, HTMLButtonElement | null>>>({})
   const xfyunRef = useRef<AvatarPlatform | null>(null)
+  const ttsRef = useRef(tts)
+  const controlOpenRef = useRef(false)
+  const manualActionUntilRef = useRef(0)
   const statusRef = useRef(status)
   const recordingRef = useRef(false)
   const asrAcceptRef = useRef(false)
   const asrSessionRef = useRef<YoudaoAsrSession | null>(null)
+  const asrTextRef = useRef('')
+  const asrPartialTimerRef = useRef<number | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const activeSessionIdRef = useRef(activeSessionId)
+  const sessionsRef = useRef(sessions)
+
+  const activeSession = sessions.find((item) => item.id === activeSessionId) ?? sessions[0]
+  const messages = activeSession?.messages ?? []
   const setMouth = useAvatar(canvasRef)
+
+  useEffect(() => {
+    persistPage(page)
+  }, [page])
+
+  const clearAsrPartialTimer = useCallback(() => {
+    if (asrPartialTimerRef.current != null) {
+      window.clearTimeout(asrPartialTimerRef.current)
+      asrPartialTimerRef.current = null
+    }
+  }, [])
+
+  const commitAsrText = useCallback((text: string) => {
+    const next = text.trim()
+    if (!next) return
+    asrTextRef.current = next
+    setInput(next)
+  }, [])
+
+  const patchSessionMessages = useCallback(
+    (sessionId: string, updater: (prev: ChatMessage[]) => ChatMessage[], touch = true) => {
+      setSessions((items) =>
+        items.map((session) => {
+          if (session.id !== sessionId) return session
+          const nextMessages = updater(session.messages)
+          return {
+            ...session,
+            messages: nextMessages,
+            title: sessionTitleFromMessages(nextMessages),
+            updatedAt: touch ? nowMs() : session.updatedAt,
+          }
+        }),
+      )
+    },
+    [],
+  )
+
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId
+  }, [activeSessionId])
+
+  useEffect(() => {
+    sessionsRef.current = sessions
+  }, [sessions])
 
   useEffect(() => {
     statusRef.current = status
   }, [status])
+
+  useEffect(() => {
+    ttsRef.current = tts
+    const player = xfyunRef.current?.player
+    if (player) player.volume = Math.min(1, Math.max(0, tts.volume / 100))
+  }, [tts])
+
+  useEffect(() => {
+    controlOpenRef.current = controlOpen
+  }, [controlOpen])
 
   useEffect(() => {
     recordingRef.current = recording
@@ -135,11 +422,25 @@ function App() {
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' })
-  }, [messages])
+  }, [messages, activeSessionId])
 
   const handleXfyunReady = useCallback((avatar: AvatarPlatform) => {
     xfyunRef.current = avatar
+    setAvatarConnected(true)
     setXfyunError('')
+    const player = avatar.player
+    if (player) player.volume = Math.min(1, Math.max(0, ttsRef.current.volume / 100))
+
+    // 监听动作起停，方便确认 writeCmd 是否真正生效
+    avatar.on('action_start', (payload: unknown) => {
+      console.log('[avatar action_start]', payload)
+      setActionStatus('动作播放中…')
+    })
+    avatar.on('action_stop', () => {
+      setActionStatus((prev) =>
+        prev.startsWith('已发送') || prev === '动作播放中…' ? '动作完成' : prev,
+      )
+    })
   }, [])
 
   const handleXfyunError = useCallback((message: string) => {
@@ -148,16 +449,18 @@ function App() {
       return
     }
     xfyunRef.current = null
+    setAvatarConnected(false)
     setXfyunError(message)
   }, [])
 
   const stopRecording = useCallback(() => {
-    asrAcceptRef.current = false
-    asrSessionRef.current?.stop()
-    asrSessionRef.current = null
+    // 松开后只停麦，仍接收有道收尾结果；等 onEnded 再关掉 asrAccept
     setRecording(false)
     recordingRef.current = false
-  }, [])
+    clearAsrPartialTimer()
+    if (asrTextRef.current) setInput(asrTextRef.current)
+    asrSessionRef.current?.stop()
+  }, [clearAsrPartialTimer])
 
   // Create and unlock the audio context from the user's click gesture.
   const unlockAudio = useCallback(() => {
@@ -169,17 +472,14 @@ function App() {
     return Promise.resolve()
   }, [])
 
-  const toggleMic = useCallback(async () => {
-    if (status !== 'ready') return
-
-    if (recordingRef.current) {
-      stopRecording()
-      return
-    }
+  const startRecording = useCallback(async () => {
+    if (status !== 'ready' || recordingRef.current) return
 
     try {
       void unlockAudio()
       void xfyunRef.current?.interrupt().catch(() => undefined)
+      clearAsrPartialTimer()
+      asrTextRef.current = ''
       setInput('')
       setRecording(true)
       recordingRef.current = true
@@ -187,25 +487,51 @@ function App() {
       setXfyunError('')
 
       const session = await startYoudaoAsr({
-        onText: (text) => {
+        onText: (text, isFinal) => {
           // 发送后会关掉 asrAccept，避免收尾识别结果把输入框又写回去
-          if (asrAcceptRef.current && text) setInput(text)
+          if (!asrAcceptRef.current || !text.trim()) return
+          asrTextRef.current = text.trim()
+          if (isFinal) {
+            clearAsrPartialTimer()
+            commitAsrText(text)
+            return
+          }
+          // 中间结果稍作防抖，减少「先出一串字再缩回去」的闪烁
+          clearAsrPartialTimer()
+          asrPartialTimerRef.current = window.setTimeout(() => {
+            if (asrAcceptRef.current && asrTextRef.current) {
+              setInput(asrTextRef.current)
+            }
+          }, 160)
         },
         onError: (message) => {
+          clearAsrPartialTimer()
           asrAcceptRef.current = false
           setXfyunError(message)
           asrSessionRef.current = null
           setRecording(false)
           recordingRef.current = false
+          if (asrTextRef.current) setInput(asrTextRef.current)
         },
         onEnded: () => {
+          clearAsrPartialTimer()
+          if (asrAcceptRef.current && asrTextRef.current) {
+            setInput(asrTextRef.current)
+          }
+          asrAcceptRef.current = false
           asrSessionRef.current = null
           setRecording(false)
           recordingRef.current = false
         },
       })
       asrSessionRef.current = session
+      // 若按下后很快松开，会话建立时已不在录音态，立刻停麦并等收尾文字
+      if (!recordingRef.current) {
+        session.stop()
+      }
     } catch (error) {
+      clearAsrPartialTimer()
+      asrAcceptRef.current = false
       asrSessionRef.current = null
       setRecording(false)
       recordingRef.current = false
@@ -218,7 +544,27 @@ function App() {
       console.error('[youdao asr start]', error)
       setXfyunError(message)
     }
-  }, [status, stopRecording, unlockAudio])
+  }, [status, unlockAudio, clearAsrPartialTimer, commitAsrText])
+
+  const handleMicPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (status !== 'ready' || event.button !== 0) return
+      event.preventDefault()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      void startRecording()
+    },
+    [status, startRecording],
+  )
+
+  const handleMicPointerStop = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      }
+      if (recordingRef.current) stopRecording()
+    },
+    [stopRecording],
+  )
 
   const handleXfyunConfig = useCallback(
     (config: { appId: string; sceneId: string; avatarId: string; vcn: string }) => {
@@ -236,21 +582,80 @@ function App() {
       await avatar.writeCmd('action', actionId)
     } catch (error) {
       console.error('[avatar action]', actionId, error)
+      throw error
     }
   }, [])
 
+  const speakWithAvatar = useCallback((text: string) => {
+    const avatar = xfyunRef.current
+    if (!avatar) return
+    const { speed, pitch, volume } = ttsRef.current
+    const player = avatar.player
+    if (player) {
+      player.muted = false
+      player.volume = Math.min(1, Math.max(0, volume / 100))
+      void player.resume().catch(() => undefined)
+    }
+    avatar.writeText(text, { nlp: false, tts: { speed, pitch, volume } }).catch((error) => {
+      console.error('[数字人文本]', error)
+      setStatus('ready')
+    })
+  }, [])
+
+  const handlePickAction = useCallback(
+    (actionId: AvatarActionId) => {
+      setSelectedAction(actionId)
+      // 手动点动作后，短暂停掉随机动作，避免马上被覆盖
+      manualActionUntilRef.current = nowMs() + 8_000
+      const label = AVATAR_ACTION_OPTIONS.find((item) => item.id === actionId)?.label ?? actionId
+      setActionStatus(`播放：${label}`)
+      void playAvatarAction(actionId).catch(() => {
+        setActionStatus(`播放失败：${label}`)
+      })
+    },
+    [playAvatarAction],
+  )
+
+  const handleStartAvatar = useCallback(() => {
+    setXfyunError('')
+    setAvatarActive(true)
+    persistAvatarActive(true)
+    setAvatarMountKey((key) => key + 1)
+  }, [])
+
+  const handlePreviewSpeech = useCallback(() => {
+    void unlockAudio()
+    speakWithAvatar(PREVIEW_SPEECH)
+  }, [speakWithAvatar, unlockAudio])
+
+  const handlePauseSpeech = useCallback(() => {
+    void xfyunRef.current?.interrupt().catch(() => undefined)
+    setStatus('ready')
+  }, [])
+
+  const handleDisconnectAvatar = useCallback(() => {
+    xfyunRef.current = null
+    setAvatarConnected(false)
+    setAvatarActive(false)
+    persistAvatarActive(false)
+    setStatus('ready')
+  }, [])
+
   // Play a non-speech gesture periodically while the avatar is idle.
+  // 控制台打开、或刚手动点过动作时，短暂不要随机打断。
   useEffect(() => {
     let lastAction = -1
     const timer = window.setInterval(() => {
       if (statusRef.current !== 'ready' || !xfyunRef.current || recordingRef.current) return
+      if (controlOpenRef.current) return
+      if (nowMs() < manualActionUntilRef.current) return
 
-      let index = Math.floor(Math.random() * AVATAR_ACTIONS.length)
+      let index = randomIndex(AVATAR_ACTIONS.length)
       if (AVATAR_ACTIONS.length > 1 && index === lastAction) {
         index = (index + 1) % AVATAR_ACTIONS.length
       }
       lastAction = index
-      void playAvatarAction(AVATAR_ACTIONS[index])
+      void playAvatarAction(AVATAR_ACTIONS[index]).catch(() => undefined)
     }, 5000)
 
     return () => window.clearInterval(timer)
@@ -273,14 +678,11 @@ function App() {
         oscillator.stop(startedAt + 3.25)
         const timer = window.setInterval(() => {
           // 用音频时钟计算进度，并让 viseme 提前少量进入，避免嘴型慢半拍。
-          const elapsed = Math.max(
-            0,
-            context.currentTime - startedAt + VISEME_AUDIO_OFFSET_SECONDS,
-          )
+          const elapsed = Math.max(0, context.currentTime - startedAt + VISEME_AUDIO_OFFSET_SECONDS)
           const current = [...visemes].reverse().find((item) => item.time <= elapsed)?.value ?? 0
           setMouth(current)
           if (elapsed > 3.3) {
-            window.clearInterval(timer) 
+            window.clearInterval(timer)
             setMouth(0)
           }
         }, 16)
@@ -294,261 +696,1303 @@ function App() {
     [setMouth],
   )
 
-  const sendMessageStream = async (event: FormEvent) => {
-    event.preventDefault()
-    const content = input.trim()
-    if (!content || status !== 'ready') return
+  const handlePickImage = () => {
+    if (status !== 'ready') return
+    imageInputRef.current?.click()
+  }
+
+  const handleImageSelected = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setXfyunError('请选择图片文件')
+      return
+    }
+    try {
+      const dataUrl = await fileToCompressedDataUrl(file)
+      setPendingImage(dataUrl)
+    } catch (error) {
+      setXfyunError(error instanceof Error ? error.message : '图片处理失败')
+    }
+  }
+
+  const sendChatText = async (rawContent: string, image: string | null = null) => {
+    const content = rawContent.trim()
+    if ((!content && !image) || status !== 'ready') return
+    const sessionId = activeSessionIdRef.current
+    const sessionMessages = sessions.find((item) => item.id === sessionId)?.messages ?? messages
     // 先拒绝后续 ASR 回填，再停麦并清空输入框
     asrAcceptRef.current = false
     if (recordingRef.current) stopRecording()
     setInput('')
+    setPendingImage(null)
     void unlockAudio()
-    const history = [...messages, { id: 'pending', role: 'user' as const, text: content }]
-    setMessages(history)
+    const userMessage: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      text: content || (image ? DEFAULT_IMAGE_PROMPT : ''),
+      image: image ?? undefined,
+      at: nowMs(),
+    }
+
+    // 问诊 → 展厅：识别「带我看看 XX」类导览意图，直接跳转并定位
+    const tour = !image ? parseHallTourIntent(userMessage.text) : null
+    if (tour) {
+      const assistantText = tour.id
+        ? `好的，我带您去 3D 展厅看看「${tour.name}」。已为您打开展厅并定位到该器材，也可继续点下方器材深入了解。`
+        : '好的，已为您打开 3D 展厅。您可以点击下方器材导览，或进入漫游自由参观。'
+      const hallLinks: HallExhibitLink[] = tour.id ? [{ id: tour.id, name: tour.name }] : []
+      patchSessionMessages(sessionId, () => [
+        ...sessionMessages,
+        userMessage,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          text: assistantText,
+          hallLinks,
+          at: nowMs(),
+        },
+      ])
+      openPage('hall', { hallFocusId: tour.id || undefined })
+      return
+    }
+
+    const history = [...sessionMessages, userMessage]
     const assistantId = crypto.randomUUID()
-    setMessages((items) => [...items, { id: assistantId, role: 'assistant', text: '正在生成…' }])
+    patchSessionMessages(sessionId, () => [
+      ...history,
+      { id: assistantId, role: 'assistant', text: '__generating__', at: nowMs() },
+    ])
     setStatus('thinking')
     try {
+      let followups: string[] = []
       const reply = await new Promise<string>((resolve, reject) => {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
         // In local development the Vite page and API use different ports.
-        const host = window.location.port === '3001'
-          ? window.location.host
-          : `${window.location.hostname}:3001`
+        const host =
+          window.location.port === '3001'
+            ? window.location.host
+            : `${window.location.hostname}:3001`
         const socket = new WebSocket(`${protocol}//${host}/ws/chat`)
         let text = ''
-        socket.onopen = () => socket.send(JSON.stringify({
-          type: 'text',
-          messages: history.map(({ role, text }) => ({ role, content: text })),
-        }))
+        let opened = false
+        const fail = (message: string) => {
+          try {
+            socket.close()
+          } catch {
+            // ignore
+          }
+          reject(new Error(message))
+        }
+        const connectTimer = window.setTimeout(() => {
+          if (!opened) fail('连接聊天服务超时，请确认后端已启动。')
+        }, 8_000)
+        // 识图首包可能更慢
+        const firstTokenTimer = window.setTimeout(
+          () => {
+            if (!text) fail('模型响应超时，请稍后重试或换张更小的图片。')
+          },
+          image ? 45_000 : 25_000,
+        )
+
+        socket.onopen = () => {
+          opened = true
+          window.clearTimeout(connectTimer)
+          const lastId = userMessage.id
+          socket.send(
+            JSON.stringify({
+              type: 'text',
+              messages: history.map((item) => ({
+                role: item.role,
+                content: toApiContent(item, item.id === lastId),
+              })),
+            }),
+          )
+        }
         socket.onmessage = (event) => {
           if (typeof event.data !== 'string') return
-          const data = JSON.parse(event.data) as { type: string; delta?: string; error?: string }
+          const data = JSON.parse(event.data) as {
+            type: string
+            delta?: string
+            error?: string
+            items?: string[]
+          }
           if (data.type === 'text' && data.delta) {
+            if (!text) window.clearTimeout(firstTokenTimer)
             text += data.delta
+          } else if (data.type === 'followups' && Array.isArray(data.items)) {
+            followups = data.items.filter((item) => typeof item === 'string' && item.trim())
           } else if (data.type === 'error') {
-            socket.close()
-            reject(new Error(data.error || '回答生成失败'))
+            window.clearTimeout(firstTokenTimer)
+            fail(data.error || '回答生成失败')
           } else if (data.type === 'done') {
+            window.clearTimeout(firstTokenTimer)
             socket.close()
             resolve(text.trim() || '暂时没有生成回答，请换一种说法再试试。')
           }
         }
-        socket.onerror = () => reject(new Error('WebSocket 连接失败，请确认后端已启动。'))
+        socket.onerror = () => {
+          window.clearTimeout(connectTimer)
+          window.clearTimeout(firstTokenTimer)
+          fail('WebSocket 连接失败，请确认后端已启动。')
+        }
       })
-      // Start displaying only after the model has finished and the avatar starts speaking.
-      setMessages((items) => items.map((item) =>
-        item.id === assistantId ? { ...item, text: '' } : item,
-      ))
+
+      // 整段收完后，再按约 12 字/秒逐字显示，和之前一致
+      patchSessionMessages(
+        sessionId,
+        (items) =>
+          items.map((item) =>
+            item.id === assistantId
+              ? { ...item, text: '', followups: undefined, at: nowMs() }
+              : item,
+          ),
+        false,
+      )
       setStatus('speaking')
-      if (xfyunRef.current) {
-        const player = xfyunRef.current.player
-        if (player) { player.muted = false; player.volume = 1; void player.resume().catch(() => undefined) }
-        const answerAction = AVATAR_ACTIONS[Math.floor(Math.random() * AVATAR_ACTIONS.length)]
+      if (xfyunRef.current && activeSessionIdRef.current === sessionId) {
+        const answerAction = AVATAR_ACTIONS[randomIndex(AVATAR_ACTIONS.length)]
         void playAvatarAction(answerAction)
-        xfyunRef.current.writeText(reply, { nlp: false, tts: { speed: 50 } }).catch((error) => {
-          console.error('[数字人文本]', error)
-          setStatus('ready')
-        })
+        speakWithAvatar(reply)
       }
       let index = 0
-      // 与自然语速对齐：约 12 字/秒
       const revealTimer = window.setInterval(() => {
         index += 1
-        setMessages((items) => items.map((item) =>
-          item.id === assistantId ? { ...item, text: reply.slice(0, index) } : item,
-        ))
+        patchSessionMessages(
+          sessionId,
+          (items) =>
+            items.map((item) =>
+              item.id === assistantId ? { ...item, text: reply.slice(0, index) } : item,
+            ),
+          false,
+        )
         if (index >= reply.length) {
           window.clearInterval(revealTimer)
+          const videoLinks = matchVideoChapters(`${userMessage.text}\n${reply}`)
+          const hallLinks = matchHallExhibits(`${userMessage.text}\n${reply}`)
+          if (followups.length || videoLinks.length || hallLinks.length) {
+            patchSessionMessages(
+              sessionId,
+              (items) =>
+                items.map((item) =>
+                  item.id === assistantId
+                    ? {
+                        ...item,
+                        followups: followups.length ? followups : item.followups,
+                        videoLinks: videoLinks.length ? videoLinks : undefined,
+                        hallLinks: hallLinks.length ? hallLinks : undefined,
+                      }
+                    : item,
+                ),
+              false,
+            )
+          }
+          const finalMessages: ChatMessage[] = [
+            ...history,
+            {
+              id: assistantId,
+              role: 'assistant',
+              text: reply,
+              followups: followups.length ? followups : undefined,
+              videoLinks: videoLinks.length ? videoLinks : undefined,
+              hallLinks: hallLinks.length ? hallLinks : undefined,
+              at: nowMs(),
+            },
+          ]
+          const titleHint = sessionsRef.current.find((item) => item.id === sessionId)?.title
+          syncSessionToJava(sessionId, finalMessages, titleHint)
           setStatus('ready')
         }
       }, 80)
-      playDemoSpeech(Array.from({ length: 24 }, (_, index) => ({
-        time: index * 0.13, value: [0.1, 0.7, 0.38, 0.92][index % 4],
-      })))
+      playDemoSpeech(
+        Array.from({ length: 24 }, (_, index) => ({
+          time: index * 0.13,
+          value: [0.1, 0.7, 0.38, 0.92][index % 4],
+        })),
+      )
     } catch (error) {
-      const message = error instanceof Error ? error.message : '连接服务失败，请确认后端已启动后再试。'
-      setMessages((items) => items.map((item) =>
-        item.id === assistantId ? { ...item, text: `模型没有返回：${message}` } : item,
-      ))
+      const message =
+        error instanceof Error ? error.message : '连接服务失败，请确认后端已启动后再试。'
+      patchSessionMessages(sessionId, (items) =>
+        items.map((item) =>
+          item.id === assistantId ? { ...item, text: `模型没有返回：${message}` } : item,
+        ),
+      )
       setStatus('ready')
     }
+  }
+
+  const sendMessageStream = async (event: FormEvent) => {
+    event.preventDefault()
+    await sendChatText(input, pendingImage)
+  }
+
+  const sendFollowup = (question: string) => {
+    if (status !== 'ready') return
+    void sendChatText(question, null)
   }
 
   const sendMessage = async (event: FormEvent) => {
     event.preventDefault()
     const content = input.trim()
     if (!content || status !== 'ready') return
+    const sessionId = activeSessionIdRef.current
+    const sessionMessages = sessions.find((item) => item.id === sessionId)?.messages ?? messages
     setInput('')
     void unlockAudio()
-    const history = [...messages, { id: 'pending', role: 'user' as const, text: content }]
-    setMessages(history)
+    const history = [
+      ...sessionMessages,
+      { id: 'pending', role: 'user' as const, text: content, at: nowMs() },
+    ]
+    patchSessionMessages(sessionId, () => history)
     setStatus('thinking')
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: history.map(({ role, text }) => ({ role, content: text })) }),
+        body: JSON.stringify({
+          messages: history.map(({ role, text }) => ({ role, content: text })),
+        }),
       })
       const raw = await response.text()
-      let data: { text?: string; error?: string }
+      let data: { text?: string; error?: string; followups?: string[] }
       try {
-        data = JSON.parse(raw) as { text?: string; error?: string }
+        data = JSON.parse(raw) as { text?: string; error?: string; followups?: string[] }
       } catch {
         data = { error: raw || `聊天服务返回 HTTP ${response.status}` }
       }
       if (!response.ok) throw new Error(data.error || `模型服务返回 HTTP ${response.status}`)
       const reply = data.text?.trim() || '我暂时没有生成回复，请换个说法再试试。'
-      setMessages((items) => [...items, { id: crypto.randomUUID(), role: 'assistant', text: reply }])
+      const videoLinks = matchVideoChapters(`${content}\n${reply}`)
+      const hallLinks = matchHallExhibits(`${content}\n${reply}`)
+      patchSessionMessages(sessionId, (items) => [
+        ...items,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          text: reply,
+          followups: data.followups?.filter((item) => typeof item === 'string' && item.trim()),
+          videoLinks: videoLinks.length ? videoLinks : undefined,
+          hallLinks: hallLinks.length ? hallLinks : undefined,
+          at: nowMs(),
+        },
+      ])
+      syncSessionToJava(
+        sessionId,
+        [
+          ...history,
+          {
+            id: 'assistant-final',
+            role: 'assistant',
+            text: reply,
+            at: nowMs(),
+          },
+        ],
+        sessionsRef.current.find((item) => item.id === sessionId)?.title,
+      )
       setStatus('speaking')
-      if (xfyunRef.current) {
-        const player = xfyunRef.current.player
-        if (player) { player.muted = false; player.volume = 1; void player.resume().catch(() => undefined) }
-        const answerAction = AVATAR_ACTIONS[Math.floor(Math.random() * AVATAR_ACTIONS.length)]
+      if (xfyunRef.current && activeSessionIdRef.current === sessionId) {
+        const answerAction = AVATAR_ACTIONS[randomIndex(AVATAR_ACTIONS.length)]
         void playAvatarAction(answerAction)
         // Send the gesture separately; this SDK's text driver only needs the text payload.
-        xfyunRef.current.writeText(reply, { nlp: false, tts: { speed: 50 } }).catch((error) => {
-          console.error('[数字人文本]', error)
-          setStatus('ready')
-        })
+        speakWithAvatar(reply)
       }
-      playDemoSpeech(Array.from({ length: 24 }, (_, index) => ({ time: index * 0.13, value: [0.1, 0.7, 0.38, 0.92][index % 4] })))
+      playDemoSpeech(
+        Array.from({ length: 24 }, (_, index) => ({
+          time: index * 0.13,
+          value: [0.1, 0.7, 0.38, 0.92][index % 4],
+        })),
+      )
+      setStatus('ready')
     } catch (error) {
-      const message = error instanceof Error ? error.message : '连接服务失败，请确认后端已启动后再试。'
-      setMessages((items) => [...items, { id: crypto.randomUUID(), role: 'assistant', text: `模型没有返回：${message}` }])
+      const message =
+        error instanceof Error ? error.message : '连接服务失败，请确认后端已启动后再试。'
+      patchSessionMessages(sessionId, (items) => [
+        ...items,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          text: `模型没有返回：${message}`,
+          at: nowMs(),
+        },
+      ])
       setStatus('ready')
     }
   }
   void sendMessage
+
+  const resetComposer = () => {
+    asrAcceptRef.current = false
+    if (recordingRef.current) stopRecording()
+    void xfyunRef.current?.interrupt().catch(() => undefined)
+    setInput('')
+    setPendingImage(null)
+    setStatus('ready')
+  }
+
+  const switchConsultSession = (sessionId: string) => {
+    if (sessionId === activeSessionId) return
+    resetComposer()
+    setActiveSessionId(sessionId)
+  }
+
+  const handleNewConsult = () => {
+    resetComposer()
+
+    const current = sessions.find((item) => item.id === activeSessionId)
+    if (current && !hasUserDialog(current.messages)) {
+      patchSessionMessages(activeSessionId, () => [
+        { ...welcome, id: crypto.randomUUID(), at: nowMs() },
+      ])
+      return
+    }
+
+    const reusable = sessions.find(
+      (item) => item.id !== activeSessionId && !hasUserDialog(item.messages),
+    )
+    if (reusable) {
+      setSessions((items) => [reusable, ...items.filter((item) => item.id !== reusable.id)])
+      setActiveSessionId(reusable.id)
+      return
+    }
+
+    const next = createConsultSession()
+    setSessions((items) => [next, ...items].slice(0, MAX_CONSULT_SESSIONS))
+    setActiveSessionId(next.id)
+  }
+
+  const clearCurrentChat = () => {
+    resetComposer()
+    const now = nowMs()
+    setSessions((items) =>
+      items.map((session) =>
+        session.id === activeSessionId
+          ? {
+              ...session,
+              title: '新问诊',
+              messages: [{ ...welcome, id: crypto.randomUUID(), at: now }],
+              updatedAt: now,
+            }
+          : session,
+      ),
+    )
+    setClearConfirmOpen(false)
+    setChatMenuOpen(false)
+  }
+
+  const openRenameDialog = () => {
+    const title = activeSession?.title === '新问诊' ? '' : (activeSession?.title ?? '')
+    setRenameDraft(title)
+    setChatMenuOpen(false)
+    setRenameOpen(true)
+  }
+
+  const confirmRename = () => {
+    const nextTitle = (renameDraft.trim() || '新问诊').slice(0, 24)
+    setSessions((items) =>
+      items.map((session) =>
+        session.id === activeSessionId
+          ? { ...session, title: nextTitle, updatedAt: nowMs() }
+          : session,
+      ),
+    )
+    const current = sessionsRef.current.find((item) => item.id === activeSessionId)
+    if (current && hasUserDialog(current.messages)) {
+      syncSessionToJava(activeSessionId, current.messages, nextTitle)
+    }
+    setRenameOpen(false)
+  }
+
+  const shareCurrentChat = async () => {
+    setChatMenuOpen(false)
+    const title = activeSession?.title || '健康咨询'
+    const lines = messages
+      .filter((item) => item.text && item.text !== '__generating__')
+      .map((item) => `${item.role === 'user' ? '我' : '小维'}：${item.text}`)
+    const payload = [`【Vita 小维】${title}`, '', ...lines].join('\n')
+
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `Vita · ${title}`, text: payload })
+        setShareHint('已打开系统分享')
+      } else {
+        await navigator.clipboard.writeText(payload)
+        setShareHint('对话内容已复制')
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      try {
+        await navigator.clipboard.writeText(payload)
+        setShareHint('对话内容已复制')
+      } catch {
+        setShareHint('分享失败，请手动复制')
+      }
+    }
+    window.setTimeout(() => setShareHint(''), 2200)
+  }
+
+  useEffect(() => {
+    if (!renameOpen) return
+    const timer = window.setTimeout(() => renameInputRef.current?.focus(), 30)
+    return () => window.clearTimeout(timer)
+  }, [renameOpen])
+
+  useEffect(() => {
+    if (!chatMenuOpen && !clearConfirmOpen && !renameOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node
+      if (chatMenuOpen && chatMenuRef.current && !chatMenuRef.current.contains(target)) {
+        setChatMenuOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (clearConfirmOpen) setClearConfirmOpen(false)
+      else if (renameOpen) setRenameOpen(false)
+      else setChatMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [chatMenuOpen, clearConfirmOpen, renameOpen])
+
+  const syncNavPill = useCallback(() => {
+    const nav = navRef.current
+    const btn = navBtnRefs.current[page]
+    if (!nav || !btn) return
+    const navRect = nav.getBoundingClientRect()
+    const btnRect = btn.getBoundingClientRect()
+    setNavPill({
+      left: btnRect.left - navRect.left + nav.scrollLeft,
+      width: btnRect.width,
+    })
+  }, [page])
+
+  useLayoutEffect(() => {
+    syncNavPill()
+  }, [syncNavPill, pageKey])
+
+  useEffect(() => {
+    const onResize = () => syncNavPill()
+    window.addEventListener('resize', onResize)
+    const nav = navRef.current
+    nav?.addEventListener('scroll', onResize, { passive: true })
+    return () => {
+      window.removeEventListener('resize', onResize)
+      nav?.removeEventListener('scroll', onResize)
+    }
+  }, [syncNavPill])
+
+  /** 切换顶部页面：强制 remount，并按方向做 PPT 式进场 */
+  const openPage = (
+    next: AppPage,
+    opts?: {
+      videoStartAt?: number
+      consultPrompt?: string
+      hallFocusId?: string
+      resumeSessionId?: string
+      resumeTitle?: string
+      resumeMessages?: Array<{ role: string; content: string }>
+    },
+  ) => {
+    asrAcceptRef.current = false
+    if (recordingRef.current) stopRecording()
+    void xfyunRef.current?.interrupt().catch(() => undefined)
+    xfyunRef.current = null
+
+    if (next === 'records') {
+      setVideoStartAt(opts?.videoStartAt)
+    } else {
+      setVideoStartAt(undefined)
+    }
+
+    if (next === 'hall') {
+      setHallFocusId(opts?.hallFocusId || undefined)
+    } else {
+      setHallFocusId(undefined)
+    }
+
+    const from = PAGE_ORDER.indexOf(page)
+    const to = PAGE_ORDER.indexOf(next)
+    setPageTransition(next === page ? 'fade' : to > from ? 'forward' : 'back')
+    setPage(next)
+    persistPage(next)
+    setPageKey((key) => key + 1)
+    setNoticeOpen(false)
+
+    if (next === 'consult') {
+      const wantAvatar = readAvatarActivePreference()
+      setAvatarActive(wantAvatar)
+      if (wantAvatar) {
+        setAvatarMountKey((key) => key + 1)
+      }
+      setAvatarConnected(false)
+      setXfyunError('')
+      setSelectedAction('')
+      setActionStatus('')
+      setControlOpen(false)
+      setLipPreview(false)
+      setPendingImage(null)
+      setStatus('ready')
+
+      const resumeId = opts?.resumeSessionId?.trim()
+      if (resumeId) {
+        const existing = sessionsRef.current.find((item) => item.id === resumeId)
+        if (!existing) {
+          const now = nowMs()
+          const hydrated =
+            opts.resumeMessages
+              ?.filter((m) => m.content?.trim())
+              .map((m) => ({
+                id: crypto.randomUUID(),
+                role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+                text: m.content.trim(),
+                at: now,
+              })) ?? []
+          const nextSession: ConsultSession = {
+            id: resumeId,
+            title: (opts.resumeTitle || '问诊续聊').slice(0, 24),
+            messages:
+              hydrated.length > 0 ? hydrated : [{ ...welcome, id: crypto.randomUUID(), at: now }],
+            createdAt: now,
+            updatedAt: now,
+          }
+          setSessions((items) =>
+            [nextSession, ...items.filter((s) => s.id !== resumeId)].slice(0, MAX_CONSULT_SESSIONS),
+          )
+        } else if (opts.resumeTitle && opts.resumeTitle !== '新问诊') {
+          setSessions((items) =>
+            items.map((session) =>
+              session.id === resumeId
+                ? { ...session, title: opts.resumeTitle!.slice(0, 24), updatedAt: nowMs() }
+                : session,
+            ),
+          )
+        }
+        setActiveSessionId(resumeId)
+        setInput(opts?.consultPrompt?.trim() ?? '')
+      } else {
+        setInput(opts?.consultPrompt?.trim() ?? '')
+      }
+    }
+  }
+
+  const openHallFromConsult = (exhibit?: HallExhibitLink) => {
+    openPage('hall', { hallFocusId: exhibit?.id || undefined })
+  }
+
+  const openVideoFromConsult = (startAt: number) => {
+    openPage('records', { videoStartAt: startAt })
+  }
+
+  const goConsultFromHall = (ctx?: { exhibitId?: string; exhibitName?: string }) => {
+    if (ctx?.exhibitId) {
+      openPage('consult', {
+        consultPrompt: buildHallConsultPrompt(ctx.exhibitId, ctx.exhibitName),
+      })
+      return
+    }
+    openPage('consult')
+  }
+
   return (
     <main className="app-shell">
-      {/* 把视频接近纯黑的背景抠成透明，避免 screen 混色把头发也弄透 */}
-      <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
-        <defs>
-          <filter id="xfyun-key-black" colorInterpolationFilters="sRGB">
-            <feColorMatrix
-              type="matrix"
-              values="
-                1 0 0 0 0
-                0 1 0 0 0
-                0 0 1 0 0
-                0.333 0.333 0.333 0 0"
-            />
-            <feComponentTransfer>
-              <feFuncA type="discrete" tableValues="0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1" />
-            </feComponentTransfer>
-          </filter>
-        </defs>
-      </svg>
+      {page === 'consult' && (
+        <ControlPanel
+          open={controlOpen}
+          onToggle={() => setControlOpen((open) => !open)}
+          lipPreview={lipPreview}
+          onLipPreviewChange={setLipPreview}
+          avatarConnected={avatarConnected}
+          actions={AVATAR_ACTION_OPTIONS}
+          selectedAction={selectedAction}
+          onPickAction={handlePickAction}
+          actionStatus={actionStatus}
+          onStartAvatar={handleStartAvatar}
+          onPreviewSpeech={handlePreviewSpeech}
+          onPauseSpeech={handlePauseSpeech}
+          onDisconnect={handleDisconnectAvatar}
+          tts={tts}
+          onTtsChange={(next) => setTts((prev) => ({ ...prev, ...next }))}
+          onTtsReset={() => setTts(DEFAULT_TTS)}
+        />
+      )}
       <header className="topbar">
         <div className="brand">
-          <span className="brand-mark">V</span>
-          <span>
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18">
+              <path fill="currentColor" d="M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7V3z" />
+            </svg>
+          </span>
+          <span className="brand-text">
             VITA <b>CLINIC</b>
           </span>
         </div>
-        <nav>
-          <span className="active">数字人问诊</span>
-          <span>健康档案</span>
-          <span>我的智能体</span>
-        </nav>
-        <div className="online">
-          <i /> 服务在线
-        </div>
-      </header>
-      <section className="workspace">
-        <aside className="sidebar">
-          <p className="eyebrow">ACTIVE AGENT</p>
-          <h1>
-            小维
-            <br />
-            <em>医疗助手</em>
-          </h1>
-          <p className="intro">从症状初筛到健康建议，和可信赖的数字人自然沟通。</p>
-          <div className="agent-card">
-            <span className="pulse" />{' '}
-            <div>
-              <b>语音会话引擎</b>
-              <small>LLM · TTS · VISEME</small>
-            </div>
-          </div>
-          <div className="capabilities">
-            <span>医疗垂直智能体</span>
-            <span>流式语音回复</span>
-            <span>口型同步渲染</span>
-          </div>
-        </aside>
-        <section className="stage">
-          <div className="orbit orbit-one" />
-          <div className="orbit orbit-two" />
-          <div className="stage-label">VITA AVATAR / 01</div>
-          <XfyunAvatar
-            onReady={handleXfyunReady}
-            onError={handleXfyunError}
-            onConfig={handleXfyunConfig}
+        <nav className="top-nav" ref={navRef} aria-label="主导航">
+          <span
+            className="top-nav-pill"
+            aria-hidden="true"
+            style={{
+              transform: `translateX(${navPill.left}px)`,
+              width: navPill.width,
+            }}
           />
-          <canvas
-            ref={canvasRef}
-            className="three-fallback"
-            aria-label="3D medical assistant avatar"
-          />
-          <div className="avatar-state">
-            <span className={`state-dot ${status}`} />
-            {status === 'ready'
-              ? '等待咨询'
-              : status === 'thinking'
-                ? '正在分析'
-                : '正在回答'}
-          </div>
-          {xfyunError && <p className="avatar-error">{xfyunError}</p>}
-          {xfyunError && <p className="avatar-config">{xfyunConfig}</p>}
-        </section>
-        <section className="chat-panel">
-          <div className="chat-heading">
-            <div>
-              <p className="eyebrow">CONVERSATION</p>
-              <h2>开始一次健康咨询</h2>
-            </div>
-            <button className="more" aria-label="更多选项">
-              •••
+          {PAGE_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={page === tab.id ? 'active' : undefined}
+              ref={(el) => {
+                navBtnRefs.current[tab.id] = el
+              }}
+              onClick={() => openPage(tab.id)}
+            >
+              {tab.label}
             </button>
-          </div>
-          <div className="messages">
-            {messages.map((message) => (
-              <article key={message.id} className={`message ${message.role}`}>
-                <span>{message.role === 'assistant' ? 'V' : '我'}</span>
-                <p>{message.text}</p>
-              </article>
-            ))}
-            <div ref={messagesEndRef} aria-hidden="true" />
-          </div>
-          <div className="quick-actions">
-            <button onClick={() => setInput('我最近睡眠不好，有什么建议？')}>睡眠建议</button>
-            <button onClick={() => setInput('如何判断是否需要就医？')}>何时就医</button>
-          </div>
-          <form onSubmit={sendMessageStream} className="composer">
+          ))}
+        </nav>
+        <div className="topbar-right">
+          <span className="version-tag">VITA AVATAR v2.1</span>
+          <div className="notice-anchor">
             <button
               type="button"
-              className={`mic${recording ? ' recording' : ''}`}
-              aria-label={recording ? '停止语音输入' : '语音输入'}
-              title={recording ? '点击停止' : '点击说话'}
-              disabled={status !== 'ready'}
-              onClick={() => void toggleMic()}
+              className={`icon-btn${noticeOpen ? ' is-active' : ''}${noticeUnread > 0 ? ' has-unread' : ''}`}
+              aria-label={noticeUnread > 0 ? `通知，${noticeUnread} 条未读` : '通知'}
+              aria-expanded={noticeOpen}
+              data-notice-trigger
+              onClick={() => setNoticeOpen((open) => !open)}
             >
-              <span className="record-icon" />
+              <svg
+                className="notice-bell-icon"
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+              >
+                <path d="M6 9a6 6 0 1 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9" />
+                <path d="M10 20a2 2 0 0 0 4 0" />
+              </svg>
+              {noticeUnread > 0 ? <span className="notice-badge" aria-hidden="true" /> : null}
             </button>
-            <input
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-              placeholder={recording ? '正在聆听，请说话…' : '输入想咨询的健康问题'}
+            <NotificationPanel
+              open={noticeOpen}
+              onClose={() => setNoticeOpen(false)}
+              onUnreadChange={setNoticeUnread}
             />
-            <button className="send" type="submit" aria-label="发送消息" disabled={status !== 'ready'}>
-              ↑
-            </button>
-          </form>
-          <p className="disclaimer">医疗助手不替代医生诊断；紧急情况请立即联系当地急救服务。</p>
-        </section>
-      </section>
+          </div>
+          <AccountMenu
+            onLogin={() => openPage('tickets')}
+            onOpenArchive={() => openPage('tickets')}
+          />
+        </div>
+      </header>
+
+      <div key={`${page}-${pageKey}`} className={`page-stage page-stage--${pageTransition}`}>
+        {page === 'agents' ? (
+          <AgentsPage
+            onGoConsult={() => openPage('consult')}
+            onGoVideos={(startAt) => openPage('records', { videoStartAt: startAt })}
+          />
+        ) : page === 'records' ? (
+          <RecordsPage
+            onGoConsult={(prompt) => openPage('consult', { consultPrompt: prompt })}
+            onGoHall={(exhibitId) => openPage('hall', { hallFocusId: exhibitId })}
+            onGoAgents={() => openPage('agents')}
+            startAt={videoStartAt}
+          />
+        ) : page === 'hall' ? (
+          <ExhibitionHallPage onGoConsult={goConsultFromHall} initialFocusId={hallFocusId} />
+        ) : page === 'tickets' ? (
+          <TicketsPage
+            onGoConsult={(opts) =>
+              openPage('consult', {
+                consultPrompt: opts?.prompt,
+                resumeSessionId: opts?.resumeSessionId,
+                resumeTitle: opts?.resumeTitle,
+                resumeMessages: opts?.resumeMessages,
+              })
+            }
+            onArchiveTitleChange={({ sessionId, title }) => {
+              const nextTitle = title.trim() || '问诊会话'
+              setSessions((items) =>
+                items.map((session) =>
+                  session.id === sessionId
+                    ? { ...session, title: nextTitle, updatedAt: nowMs() }
+                    : session,
+                ),
+              )
+            }}
+          />
+        ) : (
+          <section className="workspace">
+            <aside className="sidebar">
+              <p className="eyebrow">ACTIVE AGENT</p>
+              <div className="agent-profile">
+                <div className="agent-avatar" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22">
+                    <path fill="currentColor" d="M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7V3z" />
+                  </svg>
+                </div>
+                <div>
+                  <h1>小维</h1>
+                  <em>医疗助手</em>
+                </div>
+              </div>
+              <p className="intro">从症状初筛到健康建议，和可信赖的数字人自然沟通。</p>
+
+              <button
+                type="button"
+                className="scene-card"
+                onClick={() => setInput('请帮我做一次基础健康问诊。')}
+              >
+                <span className="scene-icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="20"
+                    height="20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                  >
+                    <path d="M4 14c2-4 4-6 8-6s6 2 8 6" />
+                    <circle cx="12" cy="8" r="2.2" />
+                    <path d="M8 18h8" />
+                  </svg>
+                </span>
+                <span className="scene-copy">
+                  <b>请选择问诊场景</b>
+                  <small>立即开始 · 2分钟</small>
+                </span>
+                <span className="scene-arrow" aria-hidden="true">
+                  ›
+                </span>
+              </button>
+
+              <div className="quick-features">
+                <p className="section-label">快速功能</p>
+                <button type="button" onClick={() => setInput('请给我一些医疗常识方面的建议。')}>
+                  <span className="feat-icon" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="16"
+                      height="16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                    >
+                      <path d="M9 18h6M10 21h4M12 3a5 5 0 0 1 3 9c-.8.6-1.3 1.4-1.5 2.3h-3C10.3 13.4 9.8 12.6 9 12a5 5 0 0 1 3-9z" />
+                    </svg>
+                  </span>
+                  医疗常识建议
+                </button>
+                <button type="button" onClick={() => setInput('请指导我正确使用常用药物。')}>
+                  <span className="feat-icon" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="16"
+                      height="16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                    >
+                      <rect x="3" y="8" width="18" height="8" rx="4" />
+                      <path d="M11 8v8M7 12h4" />
+                    </svg>
+                  </span>
+                  药物使用指导
+                </button>
+                <button type="button" onClick={() => setInput('请给我一些口腔护理建议。')}>
+                  <span className="feat-icon" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="16"
+                      height="16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                    >
+                      <path d="M8 4c-2 0-4 2-4 5 0 4 2 7 4 9 1-1 2-3 2-5V9c0-2 1-3 2-3s2 1 2 3v4c0 2 1 4 2 5 2-2 4-5 4-9 0-3-2-5-4-5-1.2 0-2.2.6-3 1.5C12.2 4.6 11.2 4 10 4z" />
+                    </svg>
+                  </span>
+                  口腔护理建议
+                </button>
+              </div>
+
+              <div className="session-history">
+                <div className="session-history-head">
+                  <p className="section-label">问诊记录</p>
+                  <span className="session-count">{sessions.length}</span>
+                </div>
+                <div className="session-list" role="list">
+                  {[...sessions]
+                    .sort((a, b) => b.updatedAt - a.updatedAt)
+                    .map((session) => {
+                      const active = session.id === activeSessionId
+                      const dialogStarted = hasUserDialog(session.messages)
+                      const lastAssistant = [...session.messages]
+                        .reverse()
+                        .find(
+                          (item) =>
+                            item.role === 'assistant' &&
+                            item.text &&
+                            item.text !== '__generating__' &&
+                            item.text !== welcome.text,
+                        )
+                      const subtitle = !dialogStarted
+                        ? '尚未开始对话'
+                        : lastAssistant
+                          ? lastAssistant.text.replace(/\s+/g, ' ').slice(0, 22) +
+                            (lastAssistant.text.length > 22 ? '…' : '')
+                          : '点击切换到此问诊'
+                      return (
+                        <button
+                          key={session.id}
+                          type="button"
+                          role="listitem"
+                          className={`session-item${active ? ' is-active' : ''}`}
+                          onClick={() => switchConsultSession(session.id)}
+                          aria-current={active ? 'true' : undefined}
+                        >
+                          <span className="session-item-main">
+                            <b>{session.title}</b>
+                            <small>{subtitle}</small>
+                          </span>
+                          <span className="session-item-meta">
+                            <time dateTime={new Date(session.updatedAt).toISOString()}>
+                              {formatSessionStamp(session.updatedAt)}
+                            </time>
+                            {active ? <i className="session-live" aria-hidden="true" /> : null}
+                          </span>
+                        </button>
+                      )
+                    })}
+                </div>
+              </div>
+
+              <button type="button" className="new-consult" onClick={handleNewConsult}>
+                + 新建问诊
+              </button>
+            </aside>
+
+            <section
+              className={`stage${lipPreview ? ' lip-preview' : ''}${avatarActive ? '' : ' avatar-offline'}`}
+            >
+              <div className="orbit orbit-one" />
+              <div className="orbit orbit-two" />
+              <div className="orbit orbit-three" />
+              {avatarActive && (
+                <XfyunAvatar
+                  key={avatarMountKey}
+                  onReady={handleXfyunReady}
+                  onError={handleXfyunError}
+                  onConfig={handleXfyunConfig}
+                />
+              )}
+              <canvas
+                ref={canvasRef}
+                className="three-fallback"
+                aria-label="3D medical assistant avatar"
+              />
+              <div className="avatar-state">
+                <span className={`state-dot ${status}`} />
+                {status === 'ready' ? '等待咨询' : status === 'thinking' ? '正在分析' : '正在回答'}
+              </div>
+              {xfyunError && <p className="avatar-error">{xfyunError}</p>}
+              {xfyunError && <p className="avatar-config">{xfyunConfig}</p>}
+              <footer className="stage-footer">
+                <span>
+                  <i className="footer-icon clock" />
+                  响应时间 &lt;1s
+                </span>
+                <span>
+                  <i className="footer-icon shield" />
+                  隐私保护
+                </span>
+                <span>
+                  <i className="footer-icon badge" />
+                  医疗认证
+                </span>
+              </footer>
+            </section>
+
+            <section className="chat-panel">
+              <div className="chat-heading">
+                <div>
+                  <p className="eyebrow">CONVERSATION</p>
+                  <h2>
+                    {activeSession?.title === '新问诊' ? '开始一次健康咨询' : activeSession?.title}
+                  </h2>
+                </div>
+                <div className="chat-more-wrap" ref={chatMenuRef}>
+                  <button
+                    className={`more${chatMenuOpen ? ' is-open' : ''}`}
+                    type="button"
+                    aria-label="更多选项"
+                    aria-expanded={chatMenuOpen}
+                    aria-haspopup="menu"
+                    onClick={() => setChatMenuOpen((v) => !v)}
+                  >
+                    •••
+                  </button>
+                  {chatMenuOpen ? (
+                    <div className="chat-more-menu" role="menu" aria-label="会话操作">
+                      <button type="button" role="menuitem" onClick={() => void shareCurrentChat()}>
+                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                          <path
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M4 12v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M16 6l-4-4-4 4M12 2v13"
+                          />
+                        </svg>
+                        <span>分享</span>
+                      </button>
+                      <button type="button" role="menuitem" onClick={openRenameDialog}>
+                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                          <path
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"
+                          />
+                        </svg>
+                        <span>重命名</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="is-danger"
+                        disabled={!hasUserDialog(messages)}
+                        onClick={() => {
+                          setChatMenuOpen(false)
+                          setClearConfirmOpen(true)
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                          <path
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"
+                          />
+                        </svg>
+                        <span>清空对话</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              {shareHint ? (
+                <div className="chat-share-toast" role="status" aria-live="polite">
+                  {shareHint}
+                </div>
+              ) : null}
+
+              {renameOpen ? (
+                <div
+                  className="chat-confirm-backdrop"
+                  role="presentation"
+                  onClick={() => setRenameOpen(false)}
+                >
+                  <div
+                    className="chat-confirm"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="rename-chat-title"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <h3 id="rename-chat-title">重命名会话</h3>
+                    <label className="chat-rename-field">
+                      <span className="sr-only">会话名称</span>
+                      <input
+                        ref={renameInputRef}
+                        value={renameDraft}
+                        maxLength={24}
+                        placeholder="例如：感冒咨询"
+                        onChange={(event) => setRenameDraft(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            confirmRename()
+                          }
+                        }}
+                      />
+                    </label>
+                    <div className="chat-confirm-actions">
+                      <button
+                        type="button"
+                        className="chat-confirm-cancel"
+                        onClick={() => setRenameOpen(false)}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        className="chat-confirm-primary"
+                        onClick={confirmRename}
+                      >
+                        保存
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {clearConfirmOpen ? (
+                <div
+                  className="chat-confirm-backdrop"
+                  role="presentation"
+                  onClick={() => setClearConfirmOpen(false)}
+                >
+                  <div
+                    className="chat-confirm"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="clear-chat-title"
+                    aria-describedby="clear-chat-desc"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <h3 id="clear-chat-title">清空当前对话？</h3>
+                    <p id="clear-chat-desc">
+                      将删除本会话中的全部消息，并恢复为欢迎语。此操作不可撤销。
+                    </p>
+                    <div className="chat-confirm-actions">
+                      <button
+                        type="button"
+                        className="chat-confirm-cancel"
+                        onClick={() => setClearConfirmOpen(false)}
+                      >
+                        取消
+                      </button>
+                      <button type="button" className="chat-confirm-ok" onClick={clearCurrentChat}>
+                        确认清空
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="messages">
+                {messages.map((message, messageIndex) => (
+                  <article key={message.id} className={`message ${message.role}`}>
+                    <span className="msg-avatar" aria-hidden="true">
+                      {message.role === 'assistant' ? (
+                        <svg viewBox="0 0 24 24" width="14" height="14">
+                          <path fill="currentColor" d="M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7V3z" />
+                        </svg>
+                      ) : (
+                        '我'
+                      )}
+                    </span>
+                    <div className="msg-body">
+                      {message.image ? (
+                        <img className="msg-image" src={message.image} alt="用户上传的图片" />
+                      ) : null}
+                      <p
+                        className={message.text === '__generating__' ? 'is-generating' : undefined}
+                      >
+                        {message.text === '__generating__' ? (
+                          <span className="typing-dots" aria-label="正在生成">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                        ) : (
+                          message.text
+                        )}
+                      </p>
+                      {message.role === 'assistant' &&
+                      message.text !== '__generating__' &&
+                      messageIndex === messages.length - 1 &&
+                      (message.followups?.length ||
+                        message.videoLinks?.length ||
+                        message.hallLinks?.length) ? (
+                        <div className="msg-actions" aria-label="延伸操作">
+                          {message.videoLinks?.length ? (
+                            <div className="deep-links" aria-label="相关科普视频">
+                              {message.videoLinks.map((link) => (
+                                <button
+                                  key={`v-${link.startAt}-${link.title}`}
+                                  type="button"
+                                  className="deep-link deep-link--video"
+                                  onClick={() => openVideoFromConsult(link.startAt)}
+                                >
+                                  <span>看视频 · {link.title}</span>
+                                  <span className="followup-arrow" aria-hidden="true">
+                                    →
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                          {message.hallLinks?.length ? (
+                            <div className="deep-links" aria-label="相关展厅器材">
+                              {message.hallLinks.map((link) => (
+                                <button
+                                  key={`h-${link.id}`}
+                                  type="button"
+                                  className="deep-link deep-link--hall"
+                                  onClick={() => openHallFromConsult(link)}
+                                >
+                                  <span>去展厅 · {link.name}</span>
+                                  <span className="followup-arrow" aria-hidden="true">
+                                    →
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                          {message.followups?.length ? (
+                            <div className="followups" aria-label="延伸问题">
+                              {message.followups.map((question) => (
+                                <button
+                                  key={question}
+                                  type="button"
+                                  className="followup-chip"
+                                  disabled={status !== 'ready'}
+                                  onClick={() => sendFollowup(question)}
+                                >
+                                  <span>{question}</span>
+                                  <span className="followup-arrow" aria-hidden="true">
+                                    →
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      <time className="msg-time" dateTime={new Date(message.at).toISOString()}>
+                        {formatMessageTime(message.at)}
+                      </time>
+                    </div>
+                  </article>
+                ))}
+                <div ref={messagesEndRef} aria-hidden="true" />
+              </div>
+
+              <div className="quick-actions">
+                <button
+                  type="button"
+                  className="active"
+                  onClick={() => setInput('我最近睡眠不好，有什么建议？')}
+                >
+                  场景建议
+                </button>
+                <button type="button" onClick={() => setInput('如何判断是否需要就医？')}>
+                  时间建议
+                </button>
+                <button type="button" onClick={() => setInput('带我看看心电监护仪')}>
+                  去展厅看监护仪
+                </button>
+                <button type="button" onClick={() => setInput('检查报告看不懂怎么办？')}>
+                  看数据汇聚章节
+                </button>
+              </div>
+
+              {pendingImage ? (
+                <div className="image-preview">
+                  <img src={pendingImage} alt="待发送图片预览" />
+                  <button
+                    type="button"
+                    className="image-preview-clear"
+                    aria-label="移除图片"
+                    onClick={() => setPendingImage(null)}
+                    disabled={status !== 'ready'}
+                  >
+                    ×
+                  </button>
+                </div>
+              ) : null}
+
+              <form onSubmit={sendMessageStream} className="composer">
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={handleImageSelected}
+                />
+                <button
+                  type="button"
+                  className="attach"
+                  aria-label="上传图片"
+                  title="从电脑选择图片"
+                  disabled={status !== 'ready'}
+                  onClick={handlePickImage}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="18"
+                    height="18"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M19 7v2h-2V7h-2V5h2V3h2v2h2v2h-2zm-9 3a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM4 19l4.5-6 3.2 4.2L15 13l5 6H4z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className={`mic${recording ? ' recording' : ''}`}
+                  aria-label={recording ? '松开结束录音' : '按住说话'}
+                  title={recording ? '松开结束' : '按住说话，松开后稍等识别结果'}
+                  disabled={status !== 'ready'}
+                  onPointerDown={handleMicPointerDown}
+                  onPointerUp={handleMicPointerStop}
+                  onPointerCancel={handleMicPointerStop}
+                  onLostPointerCapture={() => {
+                    if (recordingRef.current) stopRecording()
+                  }}
+                  onContextMenu={(event) => event.preventDefault()}
+                >
+                  <span className="record-icon" />
+                </button>
+                <input
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  placeholder={
+                    recording
+                      ? '正在聆听，请说话…'
+                      : pendingImage
+                        ? '可补充问题，或不填直接发送识图…'
+                        : '输入您的健康问题...'
+                  }
+                />
+                <button
+                  className="send"
+                  type="submit"
+                  aria-label="发送消息"
+                  disabled={status !== 'ready' || (!input.trim() && !pendingImage)}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="18"
+                    height="18"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M3.4 20.6 21 12 3.4 3.4l.1 6.8L15 12l-11.5 1.8z" />
+                  </svg>
+                </button>
+              </form>
+              <p className="disclaimer">医疗助手不替代医生诊断；紧急情况请立即联系当地急救服务。</p>
+            </section>
+          </section>
+        )}
+      </div>
     </main>
   )
 }

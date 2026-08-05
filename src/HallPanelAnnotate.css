@@ -1,0 +1,356 @@
+.hall-anno {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 20px 96px;
+}
+
+.hall-anno-backdrop {
+  pointer-events: auto;
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 22, 40, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.hall-anno-sheet {
+  pointer-events: auto;
+  position: relative;
+  z-index: 1;
+  width: min(1100px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(186, 214, 240, 0.4);
+  border-radius: 4px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.03)),
+    rgba(12, 32, 56, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 24px 60px rgba(8, 24, 48, 0.45);
+  overflow: hidden;
+  animation: hall-anno-in 220ms ease;
+}
+
+@keyframes hall-anno-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.hall-anno-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.hall-anno-zone {
+  margin: 0 0 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: #93c5fd;
+}
+
+.hall-anno-head h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  color: #f4f9ff;
+}
+
+.hall-anno-en {
+  margin: 4px 0 0;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  color: rgba(191, 219, 254, 0.85);
+}
+
+.hall-anno-close {
+  appearance: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid rgba(186, 214, 240, 0.35);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f0f7ff;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hall-anno-close:hover {
+  background: rgba(96, 165, 250, 0.35);
+}
+
+.hall-anno-tip {
+  margin: 0;
+  padding: 8px 16px 0;
+  font-size: 12px;
+  color: rgba(226, 238, 252, 0.75);
+}
+
+.hall-anno-board {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(280px, 1fr) minmax(160px, 220px);
+  gap: 14px;
+  align-items: stretch;
+  padding: 14px 16px 10px;
+  min-height: 320px;
+}
+
+.hall-anno-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  z-index: 2;
+}
+
+.hall-anno-side-left {
+  justify-content: center;
+}
+
+.hall-anno-side-right {
+  justify-content: space-between;
+}
+
+.hall-anno-side-top,
+.hall-anno-side-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hall-anno-photo {
+  position: relative;
+  z-index: 1;
+  align-self: center;
+  border: 1px solid rgba(186, 214, 240, 0.35);
+  border-radius: 2px;
+  overflow: hidden;
+  background: #0b1a2c;
+  box-shadow: 0 12px 32px rgba(8, 24, 48, 0.35);
+}
+
+.hall-anno-photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(52vh, 480px);
+  object-fit: contain;
+  user-select: none;
+}
+
+.hall-anno-dot {
+  appearance: none;
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border: 2px solid #f8fafc;
+  border-radius: 50%;
+  background: rgba(56, 189, 248, 0.85);
+  box-shadow:
+    0 0 0 2px rgba(14, 165, 233, 0.45),
+    0 0 16px rgba(125, 211, 252, 0.65);
+  cursor: pointer;
+  z-index: 3;
+  transition:
+    transform 140ms ease,
+    background 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease;
+}
+
+.hall-anno-dot:hover {
+  transform: scale(1.15);
+}
+
+.hall-anno-dot.is-focused {
+  background: #fbbf24;
+  box-shadow:
+    0 0 0 2px rgba(251, 191, 36, 0.55),
+    0 0 18px rgba(251, 191, 36, 0.7);
+}
+
+.hall-anno-dot.is-dim {
+  opacity: 0.35;
+}
+
+.hall-anno-box {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  border: 1.5px solid rgba(248, 113, 113, 0.85);
+  border-radius: 2px;
+  background: rgba(15, 30, 52, 0.72);
+  color: #f8fafc;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(8, 24, 48, 0.25);
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    opacity 140ms ease,
+    transform 140ms ease;
+}
+
+.hall-anno-box:hover {
+  transform: translateY(-1px);
+  background: rgba(20, 42, 72, 0.88);
+}
+
+.hall-anno-box.is-focused {
+  border-color: #fbbf24;
+  background: rgba(40, 32, 12, 0.78);
+  box-shadow:
+    0 0 0 1px rgba(251, 191, 36, 0.35),
+    0 10px 24px rgba(8, 24, 48, 0.3);
+}
+
+.hall-anno-box.is-dim {
+  opacity: 0.4;
+}
+
+.hall-anno-box-title {
+  font-size: 13px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  color: #fecaca;
+}
+
+.hall-anno-box.is-focused .hall-anno-box-title {
+  color: #fde68a;
+}
+
+.hall-anno-box-text {
+  font-size: 12px;
+  line-height: 1.55;
+  color: rgba(241, 245, 249, 0.9);
+}
+
+.hall-anno-lines {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: visible;
+}
+
+.hall-anno-lines line {
+  stroke: rgba(248, 113, 113, 0.9);
+  stroke-width: 1.75;
+  fill: none;
+}
+
+.hall-anno-lines circle {
+  fill: rgba(248, 113, 113, 0.95);
+  stroke: #fff;
+  stroke-width: 1.25;
+}
+
+.hall-anno-lines .is-focused line {
+  stroke: #fbbf24;
+  stroke-width: 2.25;
+}
+
+.hall-anno-lines .is-focused circle {
+  fill: #fbbf24;
+}
+
+.hall-anno-lines .is-dim {
+  opacity: 0.28;
+}
+
+.hall-anno-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.hall-anno-note {
+  margin: 0;
+  flex: 1 1 240px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(191, 219, 254, 0.7);
+}
+
+.hall-anno-related {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hall-anno-related > span {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #7dd3fc;
+}
+
+@media (max-width: 860px) {
+  .hall-anno {
+    padding: 12px 12px 110px;
+  }
+
+  .hall-anno-board {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto;
+    min-height: 0;
+  }
+
+  .hall-anno-side-left,
+  .hall-anno-side-right {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .hall-anno-side-right {
+    justify-content: flex-start;
+  }
+
+  .hall-anno-side-top,
+  .hall-anno-side-bottom {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex: 1;
+  }
+
+  .hall-anno-box {
+    flex: 1 1 160px;
+  }
+
+  .hall-anno-lines {
+    display: none;
+  }
+
+  .hall-anno-photo img {
+    max-height: 36vh;
+  }
+}
