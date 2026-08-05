@@ -5,6 +5,19 @@ import {
   startYoudaoAsrFromMedia,
   type YoudaoAsrSession,
 } from './youdaoAsrClient'
+import {
+  buildSevenDayPlan,
+  buildWrongConsultPrompt,
+  findQuestion,
+  gradeQuiz,
+  QUIZ_TOPIC_LABEL,
+  summarizeWrongTopics,
+  VIDEO_QUIZ,
+  type PlanDay,
+  type QuizAnswerRecord,
+  type QuizOptionKey,
+  type QuizQuestion,
+} from './videoQuiz'
 import './RecordsPage.css'
 
 const VIDEO_ID = 'medical-agent'
@@ -81,8 +94,79 @@ function waitVideoEvent(video: HTMLVideoElement, type: string, timeoutMs = 8000)
 const SCENE_ENDS = [6.2, 13.7, 23.6, 29.1, 37.4, 50.9, 75.9]
 
 const VISITED_KEY = 'vita-video-chapters-visited-v2'
+const QUIZ_PROGRESS_KEY = 'vita-video-quiz-progress-v2'
 
-type SideTab = 'chapters' | 'ask'
+type SideTab = 'chapters' | 'ask' | 'quiz'
+
+type QuizProgress = {
+  sideTab: SideTab
+  quizIndex: number
+  quizChoice: QuizOptionKey | null
+  quizResult: { correct: boolean; explanation: string } | null
+  answers: QuizAnswerRecord[]
+  summaryOpen: boolean
+}
+
+function loadQuizProgress(): QuizProgress {
+  const fallback: QuizProgress = {
+    sideTab: 'chapters',
+    quizIndex: 0,
+    quizChoice: null,
+    quizResult: null,
+    answers: [],
+    summaryOpen: false,
+  }
+  try {
+    const raw = localStorage.getItem(QUIZ_PROGRESS_KEY)
+    if (!raw) return fallback
+    const data = JSON.parse(raw) as Partial<QuizProgress>
+    const sideTab: SideTab =
+      data.sideTab === 'chapters' || data.sideTab === 'ask' || data.sideTab === 'quiz'
+        ? data.sideTab
+        : 'chapters'
+    const quizIndex =
+      typeof data.quizIndex === 'number' &&
+      data.quizIndex >= 0 &&
+      data.quizIndex < VIDEO_QUIZ.length
+        ? data.quizIndex
+        : 0
+    const quizChoice =
+      data.quizChoice === 'A' ||
+      data.quizChoice === 'B' ||
+      data.quizChoice === 'C' ||
+      data.quizChoice === 'D'
+        ? data.quizChoice
+        : null
+    const quizResult =
+      data.quizResult &&
+      typeof data.quizResult.correct === 'boolean' &&
+      typeof data.quizResult.explanation === 'string'
+        ? data.quizResult
+        : null
+    const answers = Array.isArray(data.answers)
+      ? data.answers.filter((a): a is QuizAnswerRecord =>
+          Boolean(
+            a &&
+            typeof a.questionId === 'string' &&
+            (a.choice === 'A' || a.choice === 'B' || a.choice === 'C' || a.choice === 'D') &&
+            typeof a.correct === 'boolean',
+          ),
+        )
+      : []
+    const summaryOpen = Boolean(data.summaryOpen) && answers.length >= VIDEO_QUIZ.length
+    return { sideTab, quizIndex, quizChoice, quizResult, answers, summaryOpen }
+  } catch {
+    return fallback
+  }
+}
+
+function saveQuizProgress(progress: QuizProgress) {
+  try {
+    localStorage.setItem(QUIZ_PROGRESS_KEY, JSON.stringify(progress))
+  } catch {
+    /* ignore quota */
+  }
+}
 
 type ChapterInfo = {
   start: number
@@ -188,6 +272,7 @@ const FAQ_ASKS = [
 const SIDE_TABS: { id: SideTab; label: string }[] = [
   { id: 'chapters', label: '章节' },
   { id: 'ask', label: '去提问' },
+  { id: 'quiz', label: '健康小测' },
 ]
 
 const TOPIC_TAGS = ['安全边界', '就医分层', '可跳转问诊']
@@ -473,8 +558,17 @@ export default function RecordsPage({
   const [muted, setMuted] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [frontSlot, setFrontSlot] = useState<0 | 1>(0)
-  const [sideTab, setSideTab] = useState<SideTab>('chapters')
+  const [initialQuiz] = useState(loadQuizProgress)
+  const [sideTab, setSideTab] = useState<SideTab>(initialQuiz.sideTab)
   const [visitedChapters, setVisitedChapters] = useState<Set<number>>(loadVisitedChapters)
+  const [quizIndex, setQuizIndex] = useState(initialQuiz.quizIndex)
+  const [quizChoice, setQuizChoice] = useState<QuizOptionKey | null>(initialQuiz.quizChoice)
+  const [quizResult, setQuizResult] = useState<{
+    correct: boolean
+    explanation: string
+  } | null>(initialQuiz.quizResult)
+  const [quizAnswers, setQuizAnswers] = useState<QuizAnswerRecord[]>(initialQuiz.answers)
+  const [quizSummaryOpen, setQuizSummaryOpen] = useState(initialQuiz.summaryOpen)
   const emojiWrapRef = useRef<HTMLDivElement | null>(null)
   const paramsWrapRef = useRef<HTMLDivElement | null>(null)
   const qualityWrapRef = useRef<HTMLDivElement | null>(null)
@@ -489,6 +583,17 @@ export default function RecordsPage({
   useEffect(() => {
     listRef.current = items
   }, [items])
+
+  useEffect(() => {
+    saveQuizProgress({
+      sideTab,
+      quizIndex,
+      quizChoice,
+      quizResult,
+      answers: quizAnswers,
+      summaryOpen: quizSummaryOpen,
+    })
+  }, [sideTab, quizIndex, quizChoice, quizResult, quizAnswers, quizSummaryOpen])
 
   useEffect(() => {
     videoRef.current = frontSlot === 0 ? slot0Ref.current : slot1Ref.current
@@ -546,7 +651,7 @@ export default function RecordsPage({
   }, [])
 
   useEffect(() => {
-    if (!emojiOpen && !paramsOpen && !qualityOpen && !rateOpen) return
+    if (!emojiOpen && !paramsOpen && !qualityOpen && !rateOpen && !quizSummaryOpen) return
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node
       if (emojiOpen && !emojiWrapRef.current?.contains(target)) setEmojiOpen(false)
@@ -560,6 +665,7 @@ export default function RecordsPage({
         setParamsOpen(false)
         setQualityOpen(false)
         setRateOpen(false)
+        setQuizSummaryOpen(false)
       }
     }
     document.addEventListener('pointerdown', onPointerDown)
@@ -568,7 +674,7 @@ export default function RecordsPage({
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [emojiOpen, paramsOpen, qualityOpen, rateOpen])
+  }, [emojiOpen, paramsOpen, qualityOpen, rateOpen, quizSummaryOpen])
 
   useEffect(() => {
     playingRef.current = playing
@@ -651,6 +757,64 @@ export default function RecordsPage({
     return () => window.clearTimeout(timer)
   }, [activeChapter])
 
+  const currentQuiz: QuizQuestion | null = VIDEO_QUIZ[quizIndex] ?? null
+  const quizChapter = currentQuiz
+    ? (CHAPTERS[currentQuiz.chapterIndex] ?? CHAPTERS[0]!)
+    : currentChapter
+  const isLastQuiz = quizIndex >= VIDEO_QUIZ.length - 1
+  const quizFinished = quizAnswers.length >= VIDEO_QUIZ.length
+  const correctCount = quizAnswers.filter((a) => a.correct).length
+  const wrongAnswers = quizAnswers.filter((a) => !a.correct)
+  const weakTopics = summarizeWrongTopics(quizAnswers)
+  const chapterJumpInfo = CHAPTERS.map((ch) => ({
+    start: ch.start,
+    title: ch.title,
+    hall: ch.hall,
+  }))
+  const weekPlan: PlanDay[] = quizFinished ? buildSevenDayPlan(quizAnswers, chapterJumpInfo) : []
+  const correctPct =
+    VIDEO_QUIZ.length > 0 ? Math.round((correctCount / VIDEO_QUIZ.length) * 100) : 0
+  /** 扇形：正确占比对应的圆锥渐变角度 */
+  const donutCorrectDeg = (correctCount / Math.max(VIDEO_QUIZ.length, 1)) * 360
+
+  const resetQuizRound = () => {
+    setQuizChoice(null)
+    setQuizResult(null)
+  }
+
+  const restartQuiz = () => {
+    setQuizIndex(0)
+    setQuizAnswers([])
+    setQuizSummaryOpen(false)
+    resetQuizRound()
+    setSideTab('quiz')
+  }
+
+  const submitQuiz = () => {
+    if (!currentQuiz || !quizChoice || quizResult) return
+    const graded = gradeQuiz(currentQuiz, quizChoice)
+    setQuizResult(graded)
+    setQuizAnswers((prev) => {
+      const next = prev.filter((a) => a.questionId !== currentQuiz.id)
+      next.push({
+        questionId: currentQuiz.id,
+        choice: quizChoice,
+        correct: graded.correct,
+      })
+      return next
+    })
+  }
+
+  const goNextQuiz = () => {
+    if (VIDEO_QUIZ.length === 0) return
+    if (isLastQuiz) {
+      setQuizSummaryOpen(true)
+      return
+    }
+    setQuizIndex((i) => i + 1)
+    resetQuizRound()
+  }
+
   const syncSubtitle = (time: number) => {
     if (!subtitleOnRef.current) {
       setSubtitle('')
@@ -673,6 +837,27 @@ export default function RecordsPage({
       } catch {
         // 用户手势外播放失败时忽略
       }
+    }
+  }
+
+  const runPlanDay = (day: PlanDay) => {
+    setQuizSummaryOpen(false)
+    if (day.action === 'video' && day.videoStart != null) {
+      setSideTab('chapters')
+      void jumpToTime(day.videoStart)
+      return
+    }
+    if (day.action === 'hall') {
+      onGoHall?.(day.hallId)
+      return
+    }
+    if (day.action === 'consult') {
+      onGoConsult?.(day.consultPrompt)
+      return
+    }
+    if (day.action === 'quiz') {
+      setSideTab('quiz')
+      resetQuizRound()
     }
   }
 
@@ -1554,7 +1739,7 @@ export default function RecordsPage({
             </section>
           </div>
 
-          <aside className="vd-side" aria-label="章节与下一步">
+          <aside className="vd-side" aria-label="章节、提问与健康小测">
             <div className="vd-side-inner">
               <div className="vd-side-tabs" role="tablist" aria-label="侧栏切换">
                 {SIDE_TABS.map((tab) => (
@@ -1649,7 +1834,7 @@ export default function RecordsPage({
                     </div>
                   </div>
                 </div>
-              ) : (
+              ) : sideTab === 'ask' ? (
                 <div className="vd-side-scroll">
                   <div className="vd-side-panel">
                     <h2>直接去问诊</h2>
@@ -1679,11 +1864,329 @@ export default function RecordsPage({
                     ) : null}
                   </div>
                 </div>
+              ) : (
+                <div className="vd-side-scroll">
+                  <div className="vd-side-panel vd-quiz">
+                    <h2>健康小测</h2>
+                    <p className="vd-side-lead">
+                      共 {VIDEO_QUIZ.length} 题，做完后出具成绩扇形图、错题分析与 7 天巩固计划。
+                    </p>
+
+                    {quizFinished ? (
+                      <div className="vd-next-actions">
+                        <button
+                          type="button"
+                          className="vd-next-btn is-primary"
+                          onClick={() => setQuizSummaryOpen(true)}
+                        >
+                          <b>查看上次小结</b>
+                          <small>
+                            {correctCount}/{VIDEO_QUIZ.length} 正确 · {correctPct}%
+                          </small>
+                        </button>
+                        <button type="button" className="vd-next-btn" onClick={restartQuiz}>
+                          <b>再测一遍</b>
+                          <small>清空进度重新开始</small>
+                        </button>
+                      </div>
+                    ) : !currentQuiz ? (
+                      <p className="vd-side-lead">暂无题目。</p>
+                    ) : (
+                      <>
+                        <div className="vd-quiz-meta">
+                          <span>
+                            第 {quizIndex + 1} / {VIDEO_QUIZ.length} 题
+                          </span>
+                          <button
+                            type="button"
+                            className="vd-quiz-link"
+                            onClick={() => void jumpToTime(quizChapter.start)}
+                          >
+                            相关章节 · {quizChapter.title}
+                          </button>
+                        </div>
+
+                        <p className="vd-quiz-stem">{currentQuiz.stem}</p>
+
+                        <ul className="vd-quiz-options" role="listbox" aria-label="选项">
+                          {currentQuiz.options.map((opt) => {
+                            const selected = quizChoice === opt.key
+                            const revealed = Boolean(quizResult)
+                            const isAnswer = opt.key === currentQuiz.answer
+                            let stateClass = ''
+                            if (revealed) {
+                              if (isAnswer) stateClass = ' is-correct'
+                              else if (selected) stateClass = ' is-wrong'
+                            } else if (selected) {
+                              stateClass = ' is-selected'
+                            }
+                            return (
+                              <li key={opt.key}>
+                                <button
+                                  type="button"
+                                  role="option"
+                                  aria-selected={selected}
+                                  className={`vd-quiz-option${stateClass}`}
+                                  disabled={Boolean(quizResult)}
+                                  onClick={() => setQuizChoice(opt.key)}
+                                >
+                                  <em>{opt.key}</em>
+                                  <span>{opt.text}</span>
+                                </button>
+                              </li>
+                            )
+                          })}
+                        </ul>
+
+                        {!quizResult ? (
+                          <button
+                            type="button"
+                            className="vd-next-btn is-primary"
+                            disabled={!quizChoice}
+                            onClick={submitQuiz}
+                          >
+                            <b>提交答案</b>
+                            <small>对照题库判题</small>
+                          </button>
+                        ) : (
+                          <div
+                            className={`vd-quiz-result${quizResult.correct ? ' is-ok' : ' is-bad'}`}
+                          >
+                            <strong>{quizResult.correct ? '回答正确' : '再想一想'}</strong>
+                            <p>{quizResult.explanation}</p>
+                            {!quizResult.correct ? (
+                              <p className="vd-quiz-answer">
+                                正确答案：{currentQuiz.answer}{' '}
+                                {
+                                  currentQuiz.options.find((o) => o.key === currentQuiz.answer)
+                                    ?.text
+                                }
+                              </p>
+                            ) : null}
+                          </div>
+                        )}
+
+                        {quizResult ? (
+                          <div className="vd-next-actions">
+                            <button type="button" className="vd-next-btn" onClick={goNextQuiz}>
+                              <b>{isLastQuiz ? '查看成绩与计划' : '下一题'}</b>
+                              <small>
+                                {isLastQuiz
+                                  ? '扇形统计 · 错题分析 · 7 天计划'
+                                  : `还有 ${VIDEO_QUIZ.length - quizIndex - 1} 题`}
+                              </small>
+                            </button>
+                            {onGoConsult ? (
+                              <button
+                                type="button"
+                                className="vd-next-btn is-primary"
+                                onClick={() => onGoConsult(currentQuiz.consultPrompt)}
+                              >
+                                <b>让小维再讲讲</b>
+                                <small>跳转数字人问诊</small>
+                              </button>
+                            ) : null}
+                            {onGoHall ? (
+                              <button
+                                type="button"
+                                className="vd-next-btn"
+                                onClick={() => onGoHall(quizChapter.hall?.id)}
+                              >
+                                <b>
+                                  {quizChapter.hall
+                                    ? `展厅 · ${quizChapter.hall.name}`
+                                    : '去 3D 展厅看看'}
+                                </b>
+                                <small>{quizChapter.hall ? '聚焦相关器材' : '参观病房设备'}</small>
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
           </aside>
         </div>
       </div>
+
+      {quizSummaryOpen && quizFinished ? (
+        <div
+          className="vd-quiz-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="vd-quiz-summary-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setQuizSummaryOpen(false)
+          }}
+        >
+          <div className="vd-quiz-modal-card">
+            <header className="vd-quiz-modal-head">
+              <div>
+                <p className="vd-quiz-modal-kicker">健康小测 · 交卷小结</p>
+                <h2 id="vd-quiz-summary-title">本次成绩与巩固计划</h2>
+              </div>
+              <button
+                type="button"
+                className="vd-quiz-modal-close"
+                aria-label="关闭"
+                onClick={() => setQuizSummaryOpen(false)}
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="vd-quiz-modal-body">
+              <section className="vd-quiz-score" aria-label="成绩统计">
+                <div
+                  className="vd-quiz-donut"
+                  style={{
+                    background: `conic-gradient(#2f9e64 0deg ${donutCorrectDeg}deg, #e8b0b0 ${donutCorrectDeg}deg 360deg)`,
+                  }}
+                  role="img"
+                  aria-label={`正确 ${correctCount} 题，错误 ${VIDEO_QUIZ.length - correctCount} 题，正确率 ${correctPct}%`}
+                >
+                  <div className="vd-quiz-donut-hole">
+                    <strong>
+                      {correctCount}/{VIDEO_QUIZ.length}
+                    </strong>
+                    <span>{correctPct}%</span>
+                  </div>
+                </div>
+                <div className="vd-quiz-score-meta">
+                  <p>
+                    <i className="is-ok" /> 正确 {correctCount} 题
+                  </p>
+                  <p>
+                    <i className="is-bad" /> 错误 {VIDEO_QUIZ.length - correctCount} 题
+                  </p>
+                  {weakTopics.length > 0 ? (
+                    <p className="vd-quiz-weak">
+                      薄弱：{weakTopics.map((t) => `${t.label}(${t.count})`).join('、')}
+                    </p>
+                  ) : (
+                    <p className="vd-quiz-weak is-good">全部答对，可去展厅或问诊继续体验。</p>
+                  )}
+                </div>
+              </section>
+
+              <section className="vd-quiz-wrong-block" aria-label="错题分析">
+                <h3>错题分析</h3>
+                {wrongAnswers.length === 0 ? (
+                  <p className="vd-side-lead">没有错题。下面是一份轻量探索计划，方便继续体验。</p>
+                ) : (
+                  <ul className="vd-quiz-wrong-list">
+                    {wrongAnswers.map((a) => {
+                      const q = findQuestion(a.questionId)
+                      if (!q) return null
+                      const ch = CHAPTERS[q.chapterIndex] ?? CHAPTERS[0]!
+                      const yourText = q.options.find((o) => o.key === a.choice)?.text ?? a.choice
+                      const rightText = q.options.find((o) => o.key === q.answer)?.text ?? q.answer
+                      return (
+                        <li key={a.questionId}>
+                          <div className="vd-quiz-wrong-head">
+                            <em>{QUIZ_TOPIC_LABEL[q.topic]}</em>
+                            <span>{q.stem}</span>
+                          </div>
+                          <p className="vd-quiz-wrong-cmp">
+                            你的答案：{a.choice} {yourText}
+                            <br />
+                            正确答案：{q.answer} {rightText}
+                          </p>
+                          <p className="vd-quiz-wrong-why">{q.explainWrong}</p>
+                          <div className="vd-quiz-wrong-actions">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuizSummaryOpen(false)
+                                setSideTab('chapters')
+                                void jumpToTime(ch.start)
+                              }}
+                            >
+                              回看 · {ch.title}
+                            </button>
+                            {onGoConsult ? (
+                              <button type="button" onClick={() => onGoConsult(q.consultPrompt)}>
+                                问小维
+                              </button>
+                            ) : null}
+                            {onGoHall && ch.hall ? (
+                              <button type="button" onClick={() => onGoHall(ch.hall?.id)}>
+                                展厅 · {ch.hall.name}
+                              </button>
+                            ) : null}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              <section className="vd-quiz-plan-block" aria-label="7 天巩固计划">
+                <h3>7 天巩固计划</h3>
+                <p className="vd-side-lead">
+                  {wrongAnswers.length > 0
+                    ? '根据错题类型规则生成，每天一件事：视频 / 展厅 / 问诊。'
+                    : '全对也准备了轻量 7 天体验路线。'}
+                </p>
+                <ol className="vd-quiz-plan-list">
+                  {weekPlan.map((day) => (
+                    <li key={day.day}>
+                      <div>
+                        <b>
+                          Day{day.day} · {day.title}
+                        </b>
+                        <small>{day.detail}</small>
+                      </div>
+                      <button type="button" onClick={() => runPlanDay(day)}>
+                        去完成
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            </div>
+
+            <footer className="vd-quiz-modal-foot">
+              {weekPlan[0] ? (
+                <button
+                  type="button"
+                  className="vd-next-btn is-primary"
+                  onClick={() => runPlanDay(weekPlan[0]!)}
+                >
+                  <b>开始 Day1</b>
+                  <small>{weekPlan[0].title}</small>
+                </button>
+              ) : null}
+              {onGoConsult ? (
+                <button
+                  type="button"
+                  className="vd-next-btn"
+                  onClick={() => onGoConsult(buildWrongConsultPrompt(quizAnswers))}
+                >
+                  <b>让小维讲错题</b>
+                  <small>带汇总话术去问诊</small>
+                </button>
+              ) : null}
+              <button type="button" className="vd-next-btn" onClick={restartQuiz}>
+                <b>再测一遍</b>
+                <small>重新作答 10 题</small>
+              </button>
+              <button
+                type="button"
+                className="vd-next-btn"
+                onClick={() => setQuizSummaryOpen(false)}
+              >
+                <b>关闭</b>
+                <small>进度已保存</small>
+              </button>
+            </footer>
+          </div>
+        </div>
+      ) : null}
     </section>
   )
 }
