@@ -22,6 +22,7 @@ import {
   type VideoChapterLink,
 } from './crossLinks'
 import { syncConsultSessionToFollowup } from './followupSync'
+import { getFollowupToken } from './followupAuth'
 import './App.css'
 import './ControlPanel.css'
 
@@ -90,6 +91,21 @@ function persistPage(next: AppPage) {
   }
 }
 
+type HospitalRecommend = {
+  id: string
+  city: string
+  hospital: string
+  department: string
+  hospitalAddress: string
+  phoneMain: string
+  phoneAppoint: string
+  doctorName: string
+  doctorTitle: string
+  doctorSpecialty: string
+  sourceUrl: string
+  imageUrl?: string
+}
+
 type ChatMessage = {
   id: string
   role: 'user' | 'assistant'
@@ -98,7 +114,156 @@ type ChatMessage = {
   followups?: string[]
   videoLinks?: VideoChapterLink[]
   hallLinks?: HallExhibitLink[]
+  hospitals?: HospitalRecommend[]
   at: number
+}
+
+const EMPTY_CHAT_MESSAGES: ChatMessage[] = []
+
+type ConsultMode = 'agent' | 'hospital'
+
+const CONSULT_MODE_KEY = 'vita-consult-mode'
+const CONSULT_SESSIONS_KEY = 'vita-consult-sessions-v1'
+const CONSULT_ACTIVE_KEY = 'vita-consult-active-v1'
+/** 与 Koa `/api/health` 的 bootId 对齐；进程重启后清空问诊缓存 */
+const CONSULT_BOOT_KEY = 'vita-consult-boot-id'
+/** localStorage 约 5MB，图片 data URL 过大时降级去掉图片仍保留文字 */
+const CONSULT_STORE_MAX_CHARS = 4_200_000
+
+function readConsultMode(): ConsultMode {
+  try {
+    return localStorage.getItem(CONSULT_MODE_KEY) === 'hospital' ? 'hospital' : 'agent'
+  } catch {
+    return 'agent'
+  }
+}
+
+function clearPersistedConsult() {
+  try {
+    localStorage.removeItem(CONSULT_SESSIONS_KEY)
+    localStorage.removeItem(CONSULT_ACTIVE_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+function readSavedConsultBootId(): string | null {
+  try {
+    return localStorage.getItem(CONSULT_BOOT_KEY)
+  } catch {
+    return null
+  }
+}
+
+function writeConsultBootId(bootId: string) {
+  try {
+    localStorage.setItem(CONSULT_BOOT_KEY, bootId)
+  } catch {
+    // ignore
+  }
+}
+
+function sanitizeMessageForStore(msg: ChatMessage): ChatMessage {
+  const next: ChatMessage = {
+    id: msg.id,
+    role: msg.role,
+    text: msg.text === '__generating__' ? '（生成中断）' : msg.text,
+    at: msg.at,
+  }
+  if (msg.image && msg.image.length < 400_000) next.image = msg.image
+  if (msg.followups?.length) next.followups = msg.followups
+  if (msg.videoLinks?.length) next.videoLinks = msg.videoLinks
+  if (msg.hallLinks?.length) next.hallLinks = msg.hallLinks
+  if (msg.hospitals?.length) next.hospitals = msg.hospitals
+  return next
+}
+
+function sanitizeSessionsForStore(sessions: ConsultSession[]): ConsultSession[] {
+  return sessions.slice(0, MAX_CONSULT_SESSIONS).map((session) => ({
+    ...session,
+    messages: session.messages
+      .filter((m) => m.text !== '__generating__')
+      .map(sanitizeMessageForStore),
+  }))
+}
+
+function loadPersistedConsult(): { sessions: ConsultSession[]; activeSessionId: string } | null {
+  try {
+    const raw = localStorage.getItem(CONSULT_SESSIONS_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed) || parsed.length === 0) return null
+    const sessions = parsed.filter(
+      (item): item is ConsultSession =>
+        !!item &&
+        typeof item === 'object' &&
+        typeof (item as ConsultSession).id === 'string' &&
+        typeof (item as ConsultSession).title === 'string' &&
+        Array.isArray((item as ConsultSession).messages),
+    )
+    if (!sessions.length) return null
+    const savedActive = localStorage.getItem(CONSULT_ACTIVE_KEY)
+    const activeSessionId =
+      (savedActive && sessions.some((s) => s.id === savedActive) && savedActive) || sessions[0].id
+    return { sessions, activeSessionId }
+  } catch {
+    return null
+  }
+}
+
+/** 首屏占位；挂载后按 Koa bootId 决定是否恢复 localStorage */
+let mountConsultPlaceholder: { sessions: ConsultSession[]; activeSessionId: string } | null = null
+
+function getMountConsultPlaceholder() {
+  if (!mountConsultPlaceholder) {
+    const session = createConsultSession(readConsultMode())
+    mountConsultPlaceholder = { sessions: [session], activeSessionId: session.id }
+  }
+  return mountConsultPlaceholder
+}
+
+function createFreshConsultState() {
+  const session = createConsultSession(readConsultMode())
+  return { sessions: [session], activeSessionId: session.id }
+}
+
+function persistConsultSessions(sessions: ConsultSession[], activeSessionId: string) {
+  const stripImages = (list: ConsultSession[]) =>
+    list.map((s) => ({
+      ...s,
+      messages: s.messages.map((msg) => {
+        if (!msg.image) return msg
+        const copy = { ...msg }
+        delete copy.image
+        return copy
+      }),
+    }))
+
+  try {
+    let payload = sanitizeSessionsForStore(sessions)
+    let json = JSON.stringify(payload)
+    if (json.length > CONSULT_STORE_MAX_CHARS) {
+      // 超限：去掉所有图片再存
+      payload = stripImages(payload)
+      json = JSON.stringify(payload)
+    }
+    if (json.length > CONSULT_STORE_MAX_CHARS) {
+      // 仍超限：只留最近 4 个会话
+      payload = payload.slice(0, 4)
+      json = JSON.stringify(payload)
+    }
+    localStorage.setItem(CONSULT_SESSIONS_KEY, json)
+    localStorage.setItem(CONSULT_ACTIVE_KEY, activeSessionId)
+  } catch {
+    // 配额满等：尽量清图片后重试一次
+    try {
+      const slim = stripImages(sanitizeSessionsForStore(sessions)).slice(0, 3)
+      localStorage.setItem(CONSULT_SESSIONS_KEY, JSON.stringify(slim))
+      localStorage.setItem(CONSULT_ACTIVE_KEY, activeSessionId)
+    } catch {
+      // ignore
+    }
+  }
 }
 
 type ConsultSession = {
@@ -154,13 +319,14 @@ function sessionTitleFromMessages(messages: ChatMessage[]) {
   return text.length > 18 ? `${text.slice(0, 18)}…` : text
 }
 
-/** 问诊成功后同步到 Java「我的随访」（未登录则跳过） */
+/** 问诊成功后同步到 Java「我的随访」（未登录则跳过）；Hospital 模式不走此自动同步 */
 function syncSessionToJava(sessionId: string, sessionMessages: ChatMessage[], titleHint?: string) {
   const payloadMessages = sessionMessages
     .filter((item) => item.text.trim() && item.text !== '__generating__')
     .map((item) => ({
       role: item.role as 'user' | 'assistant',
       content: item.text,
+      ...(item.image ? { image: item.image } : {}),
     }))
   const title =
     titleHint && titleHint !== '新问诊' ? titleHint : sessionTitleFromMessages(sessionMessages)
@@ -169,6 +335,7 @@ function syncSessionToJava(sessionId: string, sessionMessages: ChatMessage[], ti
   void syncConsultSessionToFollowup({
     sourceSessionId: sessionId,
     title,
+    kind: 'LLM_CHAT',
     summary: summaryRaw.length > 36 ? `${summaryRaw.slice(0, 36)}…` : summaryRaw,
     messages: payloadMessages,
   })
@@ -221,12 +388,20 @@ const welcome: ChatMessage = {
   at: nowMs(),
 }
 
-function createConsultSession(): ConsultSession {
+const welcomeHospital: ChatMessage = {
+  id: 'welcome-hospital',
+  role: 'assistant',
+  text: '已切换到 Hospital 导诊模式。请描述不适或想挂的科室，我会提供可核对的真实医院地址、电话与医生名片，不提供病情处置建议。',
+  at: nowMs(),
+}
+
+function createConsultSession(mode: ConsultMode = 'agent'): ConsultSession {
   const now = nowMs()
+  const hello = mode === 'hospital' ? welcomeHospital : welcome
   return {
     id: crypto.randomUUID(),
     title: '新问诊',
-    messages: [{ ...welcome, id: crypto.randomUUID(), at: now }],
+    messages: [{ ...hello, id: crypto.randomUUID(), at: now }],
     createdAt: now,
     updatedAt: now,
   }
@@ -306,11 +481,20 @@ function useAvatar(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
 function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
-  const [sessions, setSessions] = useState<ConsultSession[]>(() => [createConsultSession()])
-  const [activeSessionId, setActiveSessionId] = useState(sessions[0].id)
+  const [sessions, setSessions] = useState<ConsultSession[]>(
+    () => getMountConsultPlaceholder().sessions,
+  )
+  const [activeSessionId, setActiveSessionId] = useState(
+    () => getMountConsultPlaceholder().activeSessionId,
+  )
+  const [consultReady, setConsultReady] = useState(false)
   const [input, setInput] = useState('')
   const [pendingImage, setPendingImage] = useState<string | null>(null)
   const [status, setStatus] = useState<'ready' | 'thinking' | 'speaking'>('ready')
+  const [consultMode, setConsultMode] = useState<ConsultMode>(() => readConsultMode())
+  const [savingHospitalId, setSavingHospitalId] = useState<string | null>(null)
+  const [hospitalSaveHint, setHospitalSaveHint] = useState('')
+  const consultModeRef = useRef(consultMode)
   const [recording, setRecording] = useState(false)
   const [xfyunError, setXfyunError] = useState('')
   const [xfyunConfig, setXfyunConfig] = useState('')
@@ -355,12 +539,50 @@ function App() {
   const sessionsRef = useRef(sessions)
 
   const activeSession = sessions.find((item) => item.id === activeSessionId) ?? sessions[0]
-  const messages = activeSession?.messages ?? []
+  const messages = activeSession?.messages ?? EMPTY_CHAT_MESSAGES
   const setMouth = useAvatar(canvasRef)
 
   useEffect(() => {
     persistPage(page)
   }, [page])
+
+  /** Koa 进程未重启：刷新可恢复问诊；bootId 变了则清空并回到欢迎态 */
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      let bootId: string | null = null
+      try {
+        const res = await fetch('/api/health')
+        if (res.ok) {
+          const data = (await res.json()) as { bootId?: unknown }
+          if (typeof data.bootId === 'string' && data.bootId) bootId = data.bootId
+        }
+      } catch {
+        // Koa 暂不可用时保留本地缓存，避免误清
+      }
+      if (cancelled) return
+
+      const savedBoot = readSavedConsultBootId()
+      if (bootId && bootId !== savedBoot) {
+        clearPersistedConsult()
+        writeConsultBootId(bootId)
+        const fresh = createFreshConsultState()
+        setSessions(fresh.sessions)
+        setActiveSessionId(fresh.activeSessionId)
+      } else {
+        const saved = loadPersistedConsult()
+        if (saved) {
+          setSessions(saved.sessions)
+          setActiveSessionId(saved.activeSessionId)
+        }
+        if (bootId) writeConsultBootId(bootId)
+      }
+      setConsultReady(true)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const clearAsrPartialTimer = useCallback(() => {
     if (asrPartialTimerRef.current != null) {
@@ -395,12 +617,21 @@ function App() {
   )
 
   useEffect(() => {
+    consultModeRef.current = consultMode
+  }, [consultMode])
+
+  useEffect(() => {
     activeSessionIdRef.current = activeSessionId
   }, [activeSessionId])
 
   useEffect(() => {
     sessionsRef.current = sessions
   }, [sessions])
+
+  useEffect(() => {
+    if (!consultReady) return
+    persistConsultSessions(sessions, activeSessionId)
+  }, [sessions, activeSessionId, consultReady])
 
   useEffect(() => {
     statusRef.current = status
@@ -696,6 +927,64 @@ function App() {
     [setMouth],
   )
 
+  const switchConsultMode = (mode: ConsultMode) => {
+    if (mode === consultMode) return
+    setConsultMode(mode)
+    try {
+      localStorage.setItem(CONSULT_MODE_KEY, mode)
+    } catch {
+      // ignore
+    }
+    setHospitalSaveHint('')
+    const sessionId = activeSessionIdRef.current
+    const current = sessionsRef.current.find((item) => item.id === sessionId)
+    if (!current || hasUserDialog(current.messages)) return
+    const nextWelcome = mode === 'hospital' ? welcomeHospital : welcome
+    patchSessionMessages(sessionId, () => [
+      { ...nextWelcome, id: crypto.randomUUID(), at: nowMs() },
+    ])
+  }
+
+  const saveHospitalToArchive = async (
+    hospital: HospitalRecommend,
+    context: { userText: string; assistantText: string; sessionId: string },
+  ) => {
+    if (!getFollowupToken()) {
+      setHospitalSaveHint('请先登录「诊疗档案」后再保存')
+      return
+    }
+    setSavingHospitalId(hospital.id)
+    setHospitalSaveHint('')
+    const ok = await syncConsultSessionToFollowup({
+      sourceSessionId: `hosp-${context.sessionId}-${hospital.id}`,
+      title: `${hospital.department} · ${hospital.hospital}`.slice(0, 40),
+      kind: 'HOSPITAL',
+      summary: `Hospital 导诊推荐：${hospital.hospital} ${hospital.department}（公开信息可核对）`,
+      hospitalMeta: {
+        hospital: hospital.hospital,
+        department: hospital.department,
+        hospitalAddress: hospital.hospitalAddress,
+        phoneMain: hospital.phoneMain,
+        phoneAppoint: hospital.phoneAppoint,
+        doctorName: hospital.doctorName,
+        doctorTitle: hospital.doctorTitle,
+        doctorSpecialty: hospital.doctorSpecialty,
+        sourceUrl: hospital.sourceUrl,
+      },
+      messages: [
+        { role: 'user', content: context.userText || '想了解相关医院' },
+        {
+          role: 'assistant',
+          content: `已为您记录公开就医信息：${hospital.hospital} · ${hospital.department}。地址：${hospital.hospitalAddress}。服务热线：${hospital.phoneMain}。预约：${hospital.phoneAppoint}。医生名片：${hospital.doctorName}（${hospital.doctorTitle}）。来源：${hospital.sourceUrl}`,
+        },
+      ],
+    })
+    setSavingHospitalId(null)
+    setHospitalSaveHint(
+      ok ? `已存入诊疗档案：${hospital.hospital}` : '保存失败，请确认已登录且 Java 服务已启动',
+    )
+  }
+
   const handlePickImage = () => {
     if (status !== 'ready') return
     imageInputRef.current?.click()
@@ -736,8 +1025,9 @@ function App() {
       at: nowMs(),
     }
 
-    // 问诊 → 展厅：识别「带我看看 XX」类导览意图，直接跳转并定位
-    const tour = !image ? parseHallTourIntent(userMessage.text) : null
+    // 问诊 → 展厅：识别「带我看看 XX」类导览意图，直接跳转并定位（仅 Agent 模式）
+    const tour =
+      !image && consultModeRef.current === 'agent' ? parseHallTourIntent(userMessage.text) : null
     if (tour) {
       const assistantText = tour.id
         ? `好的，我带您去 3D 展厅看看「${tour.name}」。已为您打开展厅并定位到该器材，也可继续点下方器材深入了解。`
@@ -767,6 +1057,7 @@ function App() {
     setStatus('thinking')
     try {
       let followups: string[] = []
+      let hospitals: HospitalRecommend[] = []
       const reply = await new Promise<string>((resolve, reject) => {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
         // In local development the Vite page and API use different ports.
@@ -803,6 +1094,7 @@ function App() {
           socket.send(
             JSON.stringify({
               type: 'text',
+              mode: consultModeRef.current,
               messages: history.map((item) => ({
                 role: item.role,
                 content: toApiContent(item, item.id === lastId),
@@ -816,13 +1108,23 @@ function App() {
             type: string
             delta?: string
             error?: string
-            items?: string[]
+            items?: unknown
           }
           if (data.type === 'text' && data.delta) {
             if (!text) window.clearTimeout(firstTokenTimer)
             text += data.delta
           } else if (data.type === 'followups' && Array.isArray(data.items)) {
-            followups = data.items.filter((item) => typeof item === 'string' && item.trim())
+            followups = data.items.filter(
+              (item): item is string => typeof item === 'string' && !!item.trim(),
+            )
+          } else if (data.type === 'hospitals' && Array.isArray(data.items)) {
+            hospitals = data.items.filter(
+              (item): item is HospitalRecommend =>
+                !!item &&
+                typeof item === 'object' &&
+                typeof (item as HospitalRecommend).id === 'string' &&
+                typeof (item as HospitalRecommend).hospital === 'string',
+            )
           } else if (data.type === 'error') {
             window.clearTimeout(firstTokenTimer)
             fail(data.error || '回答生成失败')
@@ -845,7 +1147,7 @@ function App() {
         (items) =>
           items.map((item) =>
             item.id === assistantId
-              ? { ...item, text: '', followups: undefined, at: nowMs() }
+              ? { ...item, text: '', followups: undefined, hospitals: undefined, at: nowMs() }
               : item,
           ),
         false,
@@ -869,9 +1171,15 @@ function App() {
         )
         if (index >= reply.length) {
           window.clearInterval(revealTimer)
-          const videoLinks = matchVideoChapters(`${userMessage.text}\n${reply}`)
-          const hallLinks = matchHallExhibits(`${userMessage.text}\n${reply}`)
-          if (followups.length || videoLinks.length || hallLinks.length) {
+          const videoLinks =
+            consultModeRef.current === 'agent'
+              ? matchVideoChapters(`${userMessage.text}\n${reply}`)
+              : []
+          const hallLinks =
+            consultModeRef.current === 'agent'
+              ? matchHallExhibits(`${userMessage.text}\n${reply}`)
+              : []
+          if (followups.length || videoLinks.length || hallLinks.length || hospitals.length) {
             patchSessionMessages(
               sessionId,
               (items) =>
@@ -882,6 +1190,7 @@ function App() {
                         followups: followups.length ? followups : item.followups,
                         videoLinks: videoLinks.length ? videoLinks : undefined,
                         hallLinks: hallLinks.length ? hallLinks : undefined,
+                        hospitals: hospitals.length ? hospitals : undefined,
                       }
                     : item,
                 ),
@@ -897,11 +1206,14 @@ function App() {
               followups: followups.length ? followups : undefined,
               videoLinks: videoLinks.length ? videoLinks : undefined,
               hallLinks: hallLinks.length ? hallLinks : undefined,
+              hospitals: hospitals.length ? hospitals : undefined,
               at: nowMs(),
             },
           ]
-          const titleHint = sessionsRef.current.find((item) => item.id === sessionId)?.title
-          syncSessionToJava(sessionId, finalMessages, titleHint)
+          if (consultModeRef.current === 'agent') {
+            const titleHint = sessionsRef.current.find((item) => item.id === sessionId)?.title
+            syncSessionToJava(sessionId, finalMessages, titleHint)
+          }
           setStatus('ready')
         }
       }, 80)
@@ -1057,7 +1369,7 @@ function App() {
       return
     }
 
-    const next = createConsultSession()
+    const next = createConsultSession(consultModeRef.current)
     setSessions((items) => [next, ...items].slice(0, MAX_CONSULT_SESSIONS))
     setActiveSessionId(next.id)
   }
@@ -1065,13 +1377,14 @@ function App() {
   const clearCurrentChat = () => {
     resetComposer()
     const now = nowMs()
+    const hello = consultModeRef.current === 'hospital' ? welcomeHospital : welcome
     setSessions((items) =>
       items.map((session) =>
         session.id === activeSessionId
           ? {
               ...session,
               title: '新问诊',
-              messages: [{ ...welcome, id: crypto.randomUUID(), at: now }],
+              messages: [{ ...hello, id: crypto.randomUUID(), at: now }],
               updatedAt: now,
             }
           : session,
@@ -1196,7 +1509,7 @@ function App() {
       hallFocusId?: string
       resumeSessionId?: string
       resumeTitle?: string
-      resumeMessages?: Array<{ role: string; content: string }>
+      resumeMessages?: Array<{ role: string; content: string; image?: string }>
     },
   ) => {
     asrAcceptRef.current = false
@@ -1251,6 +1564,7 @@ function App() {
                 id: crypto.randomUUID(),
                 role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
                 text: m.content.trim(),
+                ...(m.image ? { image: m.image } : {}),
                 at: now,
               })) ?? []
           const nextSession: ConsultSession = {
@@ -1628,6 +1942,32 @@ function App() {
                   <h2>
                     {activeSession?.title === '新问诊' ? '开始一次健康咨询' : activeSession?.title}
                   </h2>
+                  <div className="consult-mode-switch" role="tablist" aria-label="问诊模式">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={consultMode === 'agent'}
+                      className={consultMode === 'agent' ? 'is-active' : undefined}
+                      onClick={() => switchConsultMode('agent')}
+                    >
+                      Agent
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={consultMode === 'hospital'}
+                      className={consultMode === 'hospital' ? 'is-active' : undefined}
+                      onClick={() => switchConsultMode('hospital')}
+                    >
+                      Hospital
+                    </button>
+                  </div>
+                  {consultMode === 'hospital' ? (
+                    <p className="consult-mode-hint">导诊模式：只提供公开医院信息，不给诊疗建议</p>
+                  ) : null}
+                  {hospitalSaveHint ? (
+                    <p className="consult-mode-hint is-save">{hospitalSaveHint}</p>
+                  ) : null}
                 </div>
                 <div className="chat-more-wrap" ref={chatMenuRef}>
                   <button
@@ -1819,8 +2159,81 @@ function App() {
                       messageIndex === messages.length - 1 &&
                       (message.followups?.length ||
                         message.videoLinks?.length ||
-                        message.hallLinks?.length) ? (
+                        message.hallLinks?.length ||
+                        message.hospitals?.length) ? (
                         <div className="msg-actions" aria-label="延伸操作">
+                          {message.hospitals?.length ? (
+                            <div className="hospital-cards" aria-label="推荐医院">
+                              {message.hospitals.map((hospital) => (
+                                <article key={hospital.id} className="hospital-card">
+                                  {hospital.imageUrl ? (
+                                    <div className="hospital-card-cover">
+                                      <img
+                                        src={hospital.imageUrl}
+                                        alt={hospital.hospital}
+                                        loading="lazy"
+                                      />
+                                      <div className="hospital-card-cover-mask">
+                                        <span className="hospital-card-city">{hospital.city}</span>
+                                        <strong>{hospital.hospital}</strong>
+                                        <em>{hospital.department}</em>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <header>
+                                      <strong>{hospital.hospital}</strong>
+                                      <span>
+                                        {hospital.city} · {hospital.department}
+                                      </span>
+                                    </header>
+                                  )}
+                                  <div className="hospital-card-body">
+                                    <p className="hospital-card-meta">{hospital.hospitalAddress}</p>
+                                    <p className="hospital-card-meta">
+                                      热线 {hospital.phoneMain}
+                                      {hospital.phoneAppoint
+                                        ? ` · 预约 ${hospital.phoneAppoint}`
+                                        : ''}
+                                    </p>
+                                    <p className="hospital-card-doctor">
+                                      {hospital.doctorName}
+                                      {hospital.doctorTitle ? ` · ${hospital.doctorTitle}` : ''}
+                                    </p>
+                                    <div className="hospital-card-actions">
+                                      <a
+                                        href={hospital.sourceUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="hospital-card-link"
+                                      >
+                                        核对来源
+                                      </a>
+                                      <button
+                                        type="button"
+                                        className="hospital-card-save"
+                                        disabled={savingHospitalId === hospital.id}
+                                        onClick={() => {
+                                          const prevUser = [...messages]
+                                            .slice(0, messageIndex)
+                                            .reverse()
+                                            .find((item) => item.role === 'user')
+                                          void saveHospitalToArchive(hospital, {
+                                            userText: prevUser?.text ?? '',
+                                            assistantText: message.text,
+                                            sessionId: activeSessionId,
+                                          })
+                                        }}
+                                      >
+                                        {savingHospitalId === hospital.id
+                                          ? '保存中…'
+                                          : '存入诊疗档案'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                </article>
+                              ))}
+                            </div>
+                          ) : null}
                           {message.videoLinks?.length ? (
                             <div className="deep-links" aria-label="相关科普视频">
                               {message.videoLinks.map((link) => (
@@ -1885,22 +2298,45 @@ function App() {
               </div>
 
               <div className="quick-actions">
-                <button
-                  type="button"
-                  className="active"
-                  onClick={() => setInput('我最近睡眠不好，有什么建议？')}
-                >
-                  场景建议
-                </button>
-                <button type="button" onClick={() => setInput('如何判断是否需要就医？')}>
-                  时间建议
-                </button>
-                <button type="button" onClick={() => setInput('带我看看心电监护仪')}>
-                  去展厅看监护仪
-                </button>
-                <button type="button" onClick={() => setInput('检查报告看不懂怎么办？')}>
-                  看数据汇聚章节
-                </button>
+                {consultMode === 'hospital' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="active"
+                      onClick={() => setInput('我感冒咳嗽了，附近有什么医院可以去？')}
+                    >
+                      感冒荐院
+                    </button>
+                    <button type="button" onClick={() => setInput('血压偏高，心内科挂哪家合适？')}>
+                      血压荐院
+                    </button>
+                    <button type="button" onClick={() => setInput('口腔溃疡两周不好，口腔科推荐')}>
+                      口腔荐院
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="active"
+                      onClick={() => setInput('我最近睡眠不好，有什么建议？')}
+                    >
+                      场景建议
+                    </button>
+                    <button type="button" onClick={() => setInput('如何判断是否需要就医？')}>
+                      时间建议
+                    </button>
+                    <button type="button" onClick={() => setInput('请帮我做一次基础健康问诊。')}>
+                      基础问诊
+                    </button>
+                    <button type="button" onClick={() => setInput('带我看看心电监护仪')}>
+                      去展厅看监护仪
+                    </button>
+                    <button type="button" onClick={() => setInput('检查报告看不懂怎么办？')}>
+                      看数据汇聚章节
+                    </button>
+                  </>
+                )}
               </div>
 
               {pendingImage ? (

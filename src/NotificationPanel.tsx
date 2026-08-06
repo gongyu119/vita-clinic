@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AUTH_CHANGED_EVENT, getFollowupToken } from './followupAuth'
 import './NotificationPanel.css'
 
@@ -76,16 +76,21 @@ async function fetchNotifications(token: string): Promise<{ items: NoticeItem[];
 
 export default function NotificationPanel({ open, onClose, onUnreadChange }: Props) {
   const panelRef = useRef<HTMLDivElement>(null)
+  const onUnreadChangeRef = useRef(onUnreadChange)
   const [items, setItems] = useState<NoticeItem[]>(FALLBACK_NOTICES)
   const [loading, setLoading] = useState(false)
   const [authed, setAuthed] = useState(false)
 
-  const refresh = async (markRead = false) => {
+  useEffect(() => {
+    onUnreadChangeRef.current = onUnreadChange
+  }, [onUnreadChange])
+
+  const refresh = useCallback(async (markRead = false) => {
     const token = getFollowupToken()
     if (!token) {
       setAuthed(false)
       setItems(FALLBACK_NOTICES)
-      onUnreadChange?.(0)
+      onUnreadChangeRef.current?.(0)
       return
     }
     setAuthed(true)
@@ -99,30 +104,38 @@ export default function NotificationPanel({ open, onClose, onUnreadChange }: Pro
       }
       const data = await fetchNotifications(token)
       setItems(data.items)
-      onUnreadChange?.(markRead ? 0 : data.unread)
+      onUnreadChangeRef.current?.(markRead ? 0 : data.unread)
     } catch {
       setItems(FALLBACK_NOTICES)
-      onUnreadChange?.(0)
+      onUnreadChangeRef.current?.(0)
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void refresh(false)
     }, 0)
+    // 定期拉取，配合后端过期清理，未读角标也会更新
+    const poll = window.setInterval(
+      () => {
+        void refresh(false)
+      },
+      5 * 60 * 1000,
+    )
     const onRefresh = () => void refresh(false)
     window.addEventListener('vita-notifications-refresh', onRefresh)
     window.addEventListener(AUTH_CHANGED_EVENT, onRefresh)
     window.addEventListener('storage', onRefresh)
     return () => {
       window.clearTimeout(timer)
+      window.clearInterval(poll)
       window.removeEventListener('vita-notifications-refresh', onRefresh)
       window.removeEventListener(AUTH_CHANGED_EVENT, onRefresh)
       window.removeEventListener('storage', onRefresh)
     }
-  }, [])
+  }, [refresh])
 
   useEffect(() => {
     if (!open) return
@@ -148,7 +161,7 @@ export default function NotificationPanel({ open, onClose, onUnreadChange }: Pro
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [open, onClose])
+  }, [open, onClose, refresh])
 
   if (!open) return null
 

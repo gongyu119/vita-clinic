@@ -1451,6 +1451,191 @@
   border-color: #adc6df;
 }
 
+.consult-mode-switch {
+  display: inline-flex;
+  margin-top: 8px;
+  padding: 3px;
+  border-radius: 999px;
+  background: #e8f1f8;
+  border: 1px solid #d5e5f2;
+  gap: 2px;
+}
+
+.consult-mode-switch button {
+  border: 0;
+  background: transparent;
+  color: #5a7388;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.consult-mode-switch button.is-active {
+  background: #fff;
+  color: var(--primary, #1f6feb);
+  box-shadow: 0 1px 3px rgba(26, 53, 80, 0.12);
+}
+
+.consult-mode-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #6a8298;
+  line-height: 1.4;
+}
+
+.consult-mode-hint.is-save {
+  color: #1f7a4c;
+}
+
+.hospital-cards {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+
+.hospital-card {
+  padding: 0;
+  border-radius: 16px;
+  border: 1px solid #d7e6f2;
+  background: #fff;
+  display: grid;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(26, 53, 80, 0.08);
+}
+
+.hospital-card-cover {
+  position: relative;
+  height: 118px;
+  overflow: hidden;
+}
+
+.hospital-card-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transform: scale(1.02);
+  transition: transform 320ms ease;
+}
+
+.hospital-card:hover .hospital-card-cover img {
+  transform: scale(1.06);
+}
+
+.hospital-card-cover-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 12px 14px;
+  background: linear-gradient(
+    180deg,
+    rgba(12, 28, 44, 0.08) 0%,
+    rgba(12, 28, 44, 0.55) 48%,
+    rgba(12, 28, 44, 0.82) 100%
+  );
+  color: #fff;
+}
+
+.hospital-card-city {
+  align-self: flex-start;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  margin-bottom: 4px;
+}
+
+.hospital-card-cover-mask strong {
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+
+.hospital-card-cover-mask em {
+  font-style: normal;
+  font-size: 12px;
+  opacity: 0.9;
+  font-weight: 600;
+}
+
+.hospital-card-body {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px 14px;
+}
+
+.hospital-card header {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px 0;
+}
+
+.hospital-card header strong {
+  font-size: 13px;
+  color: var(--ink, #16324a);
+}
+
+.hospital-card header span {
+  font-size: 11px;
+  color: var(--primary, #1f6feb);
+  font-weight: 600;
+}
+
+.hospital-card-meta {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #4d6b84;
+}
+
+.hospital-card-doctor {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 650;
+  color: #2a4660;
+}
+
+.hospital-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.hospital-card-link,
+.hospital-card-save {
+  border: 1px solid #cfe3f4;
+  background: #fff;
+  color: var(--primary, #1f6feb);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 5px 10px;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.hospital-card-save {
+  background: var(--primary, #1f6feb);
+  border-color: var(--primary, #1f6feb);
+  color: #fff;
+}
+
+.hospital-card-save:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 .followups {
   display: flex;
   flex-direction: column;

@@ -18,18 +18,25 @@
   {
     "title": "晨峰血压偏高随访",
     "kind": "HOSPITAL",
-    "hospital": "市第一人民医院",
-    "department": "心内科门诊",
-    "summary": "门诊建议家庭血压监测 7 天，下次复诊带记录。",
+    "hospital": "中国医学科学院北京协和医院",
+    "department": "心内科",
+    "hospitalAddress": "北京市东城区帅府园一号（东单院区）",
+    "phoneMain": "010-69151188",
+    "phoneAppoint": "010-114",
+    "doctorName": "严晓伟",
+    "doctorTitle": "教授 / 主任医师 / 博士研究生导师",
+    "doctorSpecialty": "高血压及相关心血管疾病（以医院医师介绍页为准）",
+    "sourceUrl": "https://www.pumch.cn/department_xinnk/doctor.html",
+    "summary": "演示复诊：家庭血压监测 7 天，下次门诊带记录。医院/医生信息可官网核对。",
     "status": "FOLLOWING",
     "daysAgo": 2,
     "messages": [
-      { "role": "user", "content": "早上血压 148/92，下午又正常，要紧吗？" },
+      { "role": "user", "content": "医生您好，我早上血压 148/92，下午又正常，要紧吗？" },
       {
         "role": "assistant",
-        "content": "单次升高不等于失控，但晨峰偏高值得记录。建议连测数天晨间血压并带给医生。"
+        "content": "单次升高不等于失控，但晨峰偏高值得记录。请回家早晚各测一次，连续记录一周后再复诊。"
       },
-      { "role": "user", "content": "心内科医生让我回家早晚各测一次。" }
+      { "role": "user", "content": "好的，我用手机记在血压本上，下周再来。" }
     ]
   },
   {
@@ -51,17 +58,25 @@
   {
     "title": "口腔溃疡超过两周",
     "kind": "HOSPITAL",
-    "hospital": "口腔专科医院",
-    "department": "黏膜科",
-    "summary": "就诊排除创伤性溃疡，医嘱局部用药与忌辛辣。",
+    "hospital": "北京大学口腔医院",
+    "department": "口腔黏膜科",
+    "hospitalAddress": "北京市海淀区中关村南大街22号（魏公村总院）",
+    "phoneMain": "010-62179977",
+    "phoneAppoint": "010-62179665",
+    "doctorName": "华红",
+    "doctorTitle": "知名专家 / 科主任 / 主任医师",
+    "doctorSpecialty": "口腔黏膜疑难病、系统病口腔表征、中西医结合及潜在恶性病变诊治",
+    "sourceUrl": "https://ss.bjmu.edu.cn/Html/Departments/Main/DoctorTeam_21.html",
+    "summary": "演示面诊：溃疡超两周，排除创伤性溃疡，医嘱局部用药与忌辛辣。",
     "status": "DONE",
     "daysAgo": 4,
     "messages": [
-      { "role": "user", "content": "舌头边溃疡快两周了还不好。" },
+      { "role": "user", "content": "医生，舌头边溃疡快两周了还不好。" },
       {
         "role": "assistant",
-        "content": "超过两周建议口腔科面诊。先避免刺激性食物，观察有无发热或淋巴结肿大。"
-      }
+        "content": "超过两周需要排除慢性创伤或其他黏膜病。先避免刺激性食物，按医嘱局部用药；若扩大或伴发热请及时复诊。"
+      },
+      { "role": "user", "content": "好的，我改软食，按您说的用药。" }
     ]
   },
   {
@@ -99,17 +114,25 @@
   {
     "title": "糖尿病复诊备忘",
     "kind": "HOSPITAL",
-    "hospital": "市中心医院",
-    "department": "内分泌科",
-    "summary": "复诊携带血糖本与近期饮食记录。",
+    "hospital": "四川大学华西医院",
+    "department": "内分泌代谢科",
+    "hospitalAddress": "成都市武侯区国学巷37号（主院区）",
+    "phoneMain": "028-85422114",
+    "phoneAppoint": "华医通 App / 医院公众号预约",
+    "doctorName": "童南伟",
+    "doctorTitle": "主任医师 / 科室主任",
+    "doctorSpecialty": "糖尿病、肥胖症、甲状腺疾病及内分泌代谢疑难少见病",
+    "sourceUrl": "https://www.wchscu.cn/expertlist/detail/56092.html",
+    "summary": "演示复诊：携带血糖本与用药清单；勿擅自停药。",
     "status": "FOLLOWING",
     "daysAgo": 7,
     "messages": [
-      { "role": "user", "content": "下周内分泌复诊要准备什么？" },
+      { "role": "user", "content": "医生，下周内分泌复诊我要准备什么？" },
       {
         "role": "assistant",
-        "content": "建议带血糖监测记录、目前用药清单和近期不适。不要擅自停药。"
-      }
+        "content": "请带近两周血糖监测记录、目前用药清单和近期不适。不要擅自停药，按原方案吃到复诊。"
+      },
+      { "role": "user", "content": "明白，我把血糖本整理好。" }
     ]
   },
   {
@@ -131,17 +154,25 @@
   {
     "title": "膝关节隐痛",
     "kind": "HOSPITAL",
-    "hospital": "骨科医院",
-    "department": "运动医学门诊",
-    "summary": "建议减少剧烈运动，必要时影像评估。",
+    "hospital": "首都医科大学附属北京积水潭医院",
+    "department": "运动医学科",
+    "hospitalAddress": "北京市西城区新街口东街31号（新街口院区）",
+    "phoneMain": "010-58516688",
+    "phoneAppoint": "010-114",
+    "doctorName": "王雪松",
+    "doctorTitle": "主任医师",
+    "doctorSpecialty": "膝关节韧带、软骨、半月板损伤；髋关节盂唇损伤；髌骨脱位等",
+    "sourceUrl": "https://www.jst-hosp.com.cn/Html/Hospitals/Doctors/Overview0.html",
+    "summary": "演示门诊：减少剧烈运动，必要时影像评估。",
     "status": "FOLLOWING",
     "daysAgo": 9,
     "messages": [
-      { "role": "user", "content": "上下楼膝盖隐痛一周了。" },
+      { "role": "user", "content": "医生，上下楼膝盖隐痛一周了。" },
       {
         "role": "assistant",
-        "content": "先减少负重运动，冰敷休息。若肿胀、卡住感或夜间痛醒，建议骨科就诊。"
-      }
+        "content": "先减少负重与剧烈运动，可冰敷休息。若出现肿胀、卡住感或夜间痛醒，再安排影像检查。"
+      },
+      { "role": "user", "content": "好，我先休息两周，有卡住感再来。" }
     ]
   },
   {
@@ -163,17 +194,25 @@
   {
     "title": "胃镜检查前咨询",
     "kind": "HOSPITAL",
-    "hospital": "市第一人民医院",
-    "department": "消化内科",
-    "summary": "确认禁食要求与抗凝药物沟通事项。",
+    "hospital": "复旦大学附属中山医院",
+    "department": "消化科 / 内镜中心",
+    "hospitalAddress": "上海市徐汇区枫林路180号（本部）",
+    "phoneMain": "021-64041990",
+    "phoneAppoint": "021-64041990（总机转预约）",
+    "doctorName": "消化科门诊",
+    "doctorTitle": "专科门诊（具体医师以当日出诊表为准）",
+    "doctorSpecialty": "消化道常见病诊治与内镜检查（胃镜等）",
+    "sourceUrl": "https://www.zs-hospital.sh.cn/",
+    "summary": "演示检查前宣教：禁食禁水要求，抗凝药务必提前告知。",
     "status": "FOLLOWING",
     "daysAgo": 11,
     "messages": [
-      { "role": "user", "content": "下周做胃镜，今天还能吃晚饭吗？" },
+      { "role": "user", "content": "医生，下周做胃镜，今天还能吃晚饭吗？" },
       {
         "role": "assistant",
-        "content": "请严格按医院通知禁食禁水。正在服用的抗凝药务必提前告知医生。"
-      }
+        "content": "请严格按检查通知禁食禁水。正在服用的抗凝药或其他长期药，务必提前告知医生是否需要调整。"
+      },
+      { "role": "user", "content": "我把阿司匹林也写在病历本上了。" }
     ]
   },
   {
@@ -211,17 +250,25 @@
   {
     "title": "术后伤口换药",
     "kind": "HOSPITAL",
-    "hospital": "市中心医院",
+    "hospital": "中日友好医院",
     "department": "普通外科",
-    "summary": "按医嘱隔日换药，观察红肿渗液。",
+    "hospitalAddress": "北京市朝阳区樱花园东街2号（本部）",
+    "phoneMain": "010-84205566",
+    "phoneAppoint": "010-114",
+    "doctorName": "普通外科门诊",
+    "doctorTitle": "专科门诊（具体医师以当日出诊表为准）",
+    "doctorSpecialty": "普外科常见病术后随访与伤口换药指导",
+    "sourceUrl": "https://www.zryhyy.com.cn/zryh/c100007/lxfs.shtml",
+    "summary": "演示术后随访：隔日换药，观察红肿渗液。",
     "status": "FOLLOWING",
     "daysAgo": 14,
     "messages": [
-      { "role": "user", "content": "阑尾炎术后第三天，伤口有点渗液正常吗？" },
+      { "role": "user", "content": "医生，阑尾炎术后第三天，伤口有点渗液正常吗？" },
       {
         "role": "assistant",
-        "content": "少量淡红渗液可能见于早期，若增多、发臭、红肿扩散或发热，尽快复诊。"
-      }
+        "content": "少量淡红渗液可能见于早期。请按医嘱换药；若渗液增多、发臭、红肿扩散或发热，尽快复诊。"
+      },
+      { "role": "user", "content": "好，我明天下午来换药。" }
     ]
   },
   {
@@ -243,17 +290,25 @@
   {
     "title": "偏头痛发作记录",
     "kind": "HOSPITAL",
-    "hospital": "神经专科医院",
+    "hospital": "中日友好医院",
     "department": "神经内科",
-    "summary": "记录诱发因素，复诊评估预防方案。",
+    "hospitalAddress": "北京市朝阳区樱花园东街2号（本部）",
+    "phoneMain": "010-84205566",
+    "phoneAppoint": "010-114",
+    "doctorName": "神经内科门诊",
+    "doctorTitle": "专科门诊（具体医师以当日出诊表为准）",
+    "doctorSpecialty": "头痛、偏头痛等神经系统常见病诊治",
+    "sourceUrl": "https://www.zryhyy.com.cn/zryh/c100014/jyzn_yygh.shtml",
+    "summary": "演示随访：记录诱发因素，复诊评估预防方案。",
     "status": "FOLLOWING",
     "daysAgo": 16,
     "messages": [
-      { "role": "user", "content": "偏头痛又犯了，怕光想吐。" },
+      { "role": "user", "content": "医生，偏头痛又犯了，怕光想吐。" },
       {
         "role": "assistant",
-        "content": "到暗处休息，按既往医嘱用药。若症状与以往明显不同或出现肢体无力，请急诊。"
-      }
+        "content": "先到暗处休息，按既往医嘱用药，并记录诱发因素。若症状与以往明显不同或出现肢体无力，请急诊。"
+      },
+      { "role": "user", "content": "我把发作日记补上，下次复诊带过来。" }
     ]
   },
   {
@@ -275,17 +330,25 @@
   {
     "title": "尿检潜血复查",
     "kind": "HOSPITAL",
-    "hospital": "市第一人民医院",
+    "hospital": "中国医学科学院北京协和医院",
     "department": "肾内科",
-    "summary": "两周后复查尿常规，多饮水观察。",
+    "hospitalAddress": "北京市东城区帅府园一号（东单院区）",
+    "phoneMain": "010-69151188",
+    "phoneAppoint": "010-114",
+    "doctorName": "肾内科门诊",
+    "doctorTitle": "专科门诊（具体医师以当日出诊表为准）",
+    "doctorSpecialty": "尿检异常、血尿/蛋白尿筛查与随访",
+    "sourceUrl": "https://www.pumch.cn/visitinfo.html",
+    "summary": "演示随访：两周后复查尿常规，多饮水观察。",
     "status": "FOLLOWING",
     "daysAgo": 18,
     "messages": [
-      { "role": "user", "content": "体检尿潜血一个加号。" },
+      { "role": "user", "content": "医生，体检尿潜血一个加号。" },
       {
         "role": "assistant",
-        "content": "单次阳性需结合复查。多饮水，按医院安排复检；若血尿肉眼可见请尽快就诊。"
-      }
+        "content": "单次阳性需结合复查。请多饮水，两周后按预约复查尿常规；若出现肉眼血尿请尽快就诊。"
+      },
+      { "role": "user", "content": "好的，我约好两周后复查。" }
     ]
   },
   {

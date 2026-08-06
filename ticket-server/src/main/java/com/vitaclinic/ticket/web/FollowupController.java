@@ -127,7 +127,14 @@ public class FollowupController {
       if (!"user".equals(role) && !"assistant".equals(role)) {
         continue;
       }
-      messages.add(new ChatMessage(role, content));
+      String image = m.getImage();
+      if (image != null) {
+        image = image.trim();
+        if (image.isEmpty()) {
+          image = null;
+        }
+      }
+      messages.add(new ChatMessage(role, content, image));
     }
     if (messages.isEmpty()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "没有可同步的问答内容");
@@ -168,7 +175,14 @@ public class FollowupController {
                 blankToNull(body.getHospital()),
                 blankToNull(body.getDepartment()),
                 summary.trim(),
-                messages));
+                messages,
+                blankToNull(body.getHospitalAddress()),
+                blankToNull(body.getPhoneMain()),
+                blankToNull(body.getPhoneAppoint()),
+                blankToNull(body.getDoctorName()),
+                blankToNull(body.getDoctorTitle()),
+                blankToNull(body.getDoctorSpecialty()),
+                blankToNull(body.getSourceUrl())));
 
     return FollowupListItem.from(saved);
   }

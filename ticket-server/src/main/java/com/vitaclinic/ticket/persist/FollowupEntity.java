@@ -36,6 +36,27 @@ public class FollowupEntity {
   @Column(length = 120)
   private String department;
 
+  @Column(name = "hospital_address", length = 240)
+  private String hospitalAddress;
+
+  @Column(name = "phone_main", length = 64)
+  private String phoneMain;
+
+  @Column(name = "phone_appoint", length = 64)
+  private String phoneAppoint;
+
+  @Column(name = "doctor_name", length = 80)
+  private String doctorName;
+
+  @Column(name = "doctor_title", length = 120)
+  private String doctorTitle;
+
+  @Column(name = "doctor_specialty", length = 400)
+  private String doctorSpecialty;
+
+  @Column(name = "source_url", length = 500)
+  private String sourceUrl;
+
   @Column(length = 500)
   private String summary;
 
@@ -106,6 +127,62 @@ public class FollowupEntity {
 
   public void setDepartment(String department) {
     this.department = department;
+  }
+
+  public String getHospitalAddress() {
+    return hospitalAddress;
+  }
+
+  public void setHospitalAddress(String hospitalAddress) {
+    this.hospitalAddress = hospitalAddress;
+  }
+
+  public String getPhoneMain() {
+    return phoneMain;
+  }
+
+  public void setPhoneMain(String phoneMain) {
+    this.phoneMain = phoneMain;
+  }
+
+  public String getPhoneAppoint() {
+    return phoneAppoint;
+  }
+
+  public void setPhoneAppoint(String phoneAppoint) {
+    this.phoneAppoint = phoneAppoint;
+  }
+
+  public String getDoctorName() {
+    return doctorName;
+  }
+
+  public void setDoctorName(String doctorName) {
+    this.doctorName = doctorName;
+  }
+
+  public String getDoctorTitle() {
+    return doctorTitle;
+  }
+
+  public void setDoctorTitle(String doctorTitle) {
+    this.doctorTitle = doctorTitle;
+  }
+
+  public String getDoctorSpecialty() {
+    return doctorSpecialty;
+  }
+
+  public void setDoctorSpecialty(String doctorSpecialty) {
+    this.doctorSpecialty = doctorSpecialty;
+  }
+
+  public String getSourceUrl() {
+    return sourceUrl;
+  }
+
+  public void setSourceUrl(String sourceUrl) {
+    this.sourceUrl = sourceUrl;
   }
 
   public String getSummary() {

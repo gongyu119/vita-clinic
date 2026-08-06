@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { randomUUID } from 'node:crypto'
 import 'dotenv/config'
 import Koa from 'koa'
 import Router from '@koa/router'
@@ -12,6 +13,13 @@ import {
   composeKnowledgeReply,
   loadKnowledgeChunks,
 } from './knowledge.js'
+import {
+  HOSPITAL_SYSTEM_PROMPT,
+  buildHospitalFollowups,
+  formatHospitalCatalogForPrompt,
+  matchHospitals,
+  type HospitalEntry,
+} from './hospitals.js'
 import { buildFollowups } from './followups.js'
 import { createDanmaku, listDanmaku } from './danmaku.js'
 import {
@@ -27,7 +35,19 @@ type ImagePart = { type: 'image_url'; image_url: { url: string } }
 type ContentPart = TextPart | ImagePart
 type MessageContent = string | ContentPart[]
 type ChatMessage = { role: 'user' | 'assistant'; content: MessageContent }
-type StreamRequest = { type: 'text'; content?: string; messages?: ChatMessage[] }
+type StreamRequest = {
+  type: 'text'
+  content?: string
+  messages?: ChatMessage[]
+  /** agent = 普通问诊；hospital = 导诊荐院（不给诊疗建议） */
+  mode?: 'agent' | 'hospital'
+}
+
+type ChatResult = {
+  text: string
+  followups: string[]
+  hospitals?: HospitalEntry[]
+}
 
 /** 小维人设；具体医疗要点由知识库检索注入 */
 const SYSTEM_PROMPT = `你是 VITA CLINIC 医疗助手「小维」。用简明中文回答。
@@ -44,6 +64,9 @@ const SYSTEM_PROMPT = `你是 VITA CLINIC 医疗助手「小维」。用简明�
 const app = new Koa()
 const router = new Router({ prefix: '/api' })
 app.use(bodyParser({ jsonLimit: '8mb' }))
+
+/** 每次进程启动唯一；前端据此判断是否清空浏览器内问诊缓存 */
+const SERVER_BOOT_ID = randomUUID()
 
 function contentText(content: MessageContent): string {
   if (typeof content === 'string') return content
@@ -102,33 +125,84 @@ function fallbackReply(question: string) {
   return '可以说说你想了解什么，我尽量简短帮你。'
 }
 
-function buildModelMessages(messages: ChatMessage[], withKnowledge: boolean) {
+function buildModelMessages(
+  messages: ChatMessage[],
+  withKnowledge: boolean,
+  mode: 'agent' | 'hospital' = 'agent',
+  hospitals: HospitalEntry[] = [],
+) {
   const latest = contentText(messages.at(-1)?.content ?? '')
-  const system = withKnowledge
-    ? buildSystemPromptWithKnowledge(SYSTEM_PROMPT, latest)
-    : SYSTEM_PROMPT
+  let system = SYSTEM_PROMPT
+  if (mode === 'hospital') {
+    system = `${HOSPITAL_SYSTEM_PROMPT}
+
+—— 可核对的公开医院信息（只能引用这些）——
+${formatHospitalCatalogForPrompt(hospitals)}
+`
+  } else if (withKnowledge) {
+    system = buildSystemPromptWithKnowledge(SYSTEM_PROMPT, latest)
+  }
   return [{ role: 'system' as const, content: system }, ...messages.slice(-12)]
 }
 
-function llmRequestBody(messages: ChatMessage[], stream: boolean, withKnowledge: boolean) {
+function llmRequestBody(
+  messages: ChatMessage[],
+  stream: boolean,
+  withKnowledge: boolean,
+  mode: 'agent' | 'hospital' = 'agent',
+  hospitals: HospitalEntry[] = [],
+) {
   return {
     model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
     stream,
     // Seed 系列默认深度思考会拖慢首包到 40s+，导致前端 25s 超时
     thinking: { type: 'disabled' as const },
-    messages: buildModelMessages(messages, withKnowledge),
-    temperature: 0.5,
+    messages: buildModelMessages(messages, withKnowledge, mode, hospitals),
+    temperature: mode === 'hospital' ? 0.3 : 0.5,
     max_tokens: 320,
   }
 }
 
+function hospitalFallbackReply(question: string, hospitals: HospitalEntry[]) {
+  const deptHint = hospitals[0]?.department ?? '相关专科'
+  const names = hospitals.map((h) => `${h.hospital}（${h.department}）`).join('、')
+  if (/预约|挂号|怎么挂/.test(question)) {
+    return `Hospital 模式只提供公开就医信息。可优先了解：${names}。预约请拨打卡片中的预约电话或通过医院官网/114，具体号源以医院当日公布为准。`
+  }
+  return `Hospital 模式不提供病情处置建议。根据你的描述，可先了解与「${deptHint}」相关的公开医院信息：${names}。下方卡片含地址、电话与医生名片，均可点开源页核对。`
+}
+
 async function getChatReply(
   messages: ChatMessage[],
-): Promise<{ text: string; followups: string[] }> {
+  mode: 'agent' | 'hospital' = 'agent',
+): Promise<ChatResult> {
   const latestMsg = messages.at(-1)
   const latest = contentText(latestMsg?.content ?? '')
   const vision = latestMsg ? hasImage(latestMsg.content) : false
   if (!latest && !vision) throw new Error('请输入问题或上传图片')
+
+  if (mode === 'hospital') {
+    const hospitals = matchHospitals(latest || '感冒')
+    const followups = buildHospitalFollowups(hospitals)
+    const apiKey = process.env.OPENAI_API_KEY
+    if (!apiKey) {
+      const text = hospitalFallbackReply(latest || '请看图片', hospitals)
+      return { text, followups, hospitals }
+    }
+    const baseUrl = (process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/$/, '')
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify(llmRequestBody(messages, false, false, 'hospital', hospitals)),
+    })
+    if (!response.ok) {
+      throw new Error(`模型接口返回 ${response.status}：${(await response.text()).slice(0, 220)}`)
+    }
+    const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> }
+    const text =
+      data.choices?.[0]?.message?.content?.trim() || hospitalFallbackReply(latest, hospitals)
+    return { text, followups, hospitals }
+  }
 
   let text: string
   if (!vision) {
@@ -164,11 +238,71 @@ async function getChatReply(
 async function streamChat(
   messages: ChatMessage[],
   onDelta: (delta: string) => void,
-): Promise<{ text: string; followups: string[] }> {
+  mode: 'agent' | 'hospital' = 'agent',
+): Promise<ChatResult> {
   const latestMsg = messages.at(-1)
   const latest = contentText(latestMsg?.content ?? '')
   const vision = latestMsg ? hasImage(latestMsg.content) : false
   if (!latest && !vision) throw new Error('请输入问题或上传图片')
+
+  if (mode === 'hospital') {
+    const hospitals = matchHospitals(latest || '感冒')
+    const followups = buildHospitalFollowups(hospitals)
+    console.info('[chat] source=hospital', latest.slice(0, 40), `n=${hospitals.length}`)
+    const apiKey = process.env.OPENAI_API_KEY
+    if (!apiKey) {
+      const text = hospitalFallbackReply(latest || '请看图片', hospitals)
+      for (const character of text) onDelta(character)
+      return { text, followups, hospitals }
+    }
+
+    const baseUrl = (process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/$/, '')
+    const started = Date.now()
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify(llmRequestBody(messages, true, false, 'hospital', hospitals)),
+    })
+    if (!response.ok || !response.body) {
+      throw new Error(`模型接口返回 ${response.status}：${(await response.text()).slice(0, 220)}`)
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let text = ''
+    while (true) {
+      const { value, done } = await reader.read()
+      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue
+        const payload = line.slice(5).trim()
+        if (payload === '[DONE]') {
+          console.info('[chat] hospital llm done', `${Date.now() - started}ms`)
+          if (!text.trim()) text = hospitalFallbackReply(latest, hospitals)
+          return { text, followups, hospitals }
+        }
+        try {
+          const data = JSON.parse(payload) as {
+            choices?: Array<{ delta?: { content?: string } }>
+          }
+          const delta = data.choices?.[0]?.delta?.content
+          if (delta) {
+            text += delta
+            onDelta(delta)
+          }
+        } catch {
+          // Ignore incomplete SSE data.
+        }
+      }
+      if (done) {
+        if (!text.trim()) text = hospitalFallbackReply(latest, hospitals)
+        return { text, followups, hospitals }
+      }
+    }
+  }
 
   // 有图 → 直接走多模态模型；无图且知识库命中 → 知识库
   if (!vision) {
@@ -252,6 +386,7 @@ router.get('/health', (ctx) => {
   ctx.body = {
     ok: true,
     service: 'vita-chat-server',
+    bootId: SERVER_BOOT_ID,
     knowledgeChunks: loadKnowledgeChunks().length,
   }
 })
@@ -278,9 +413,20 @@ router.get('/models', async (ctx) => {
 
 router.post('/chat', async (ctx) => {
   try {
-    const messages = getMessages(ctx.request.body as { message?: string; messages?: ChatMessage[] })
-    const result = await getChatReply(messages)
-    ctx.body = { text: result.text, followups: result.followups, provider: 'model' }
+    const body = ctx.request.body as {
+      message?: string
+      messages?: ChatMessage[]
+      mode?: 'agent' | 'hospital'
+    }
+    const mode = body.mode === 'hospital' ? 'hospital' : 'agent'
+    const messages = getMessages(body)
+    const result = await getChatReply(messages, mode)
+    ctx.body = {
+      text: result.text,
+      followups: result.followups,
+      hospitals: result.hospitals ?? [],
+      provider: mode === 'hospital' ? 'hospital' : 'model',
+    }
   } catch (error) {
     ctx.status = 502
     ctx.body = { error: error instanceof Error ? error.message : '回答生成失败' }
@@ -356,13 +502,21 @@ chatWss.on('connection', (socket) => {
   socket.on('message', async (raw) => {
     try {
       const request = JSON.parse(raw.toString()) as StreamRequest
+      const mode = request.mode === 'hospital' ? 'hospital' : 'agent'
       const messages = getMessages({
         messages: request.messages,
         message: request.content,
       })
-      const result = await streamChat(messages, (delta) => {
-        if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'text', delta }))
-      })
+      const result = await streamChat(
+        messages,
+        (delta) => {
+          if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'text', delta }))
+        },
+        mode,
+      )
+      if (socket.readyState === 1 && result.hospitals?.length) {
+        socket.send(JSON.stringify({ type: 'hospitals', items: result.hospitals }))
+      }
       if (socket.readyState === 1 && result.followups.length) {
         socket.send(JSON.stringify({ type: 'followups', items: result.followups }))
       }

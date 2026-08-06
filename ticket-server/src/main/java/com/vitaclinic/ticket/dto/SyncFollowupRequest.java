@@ -14,6 +14,13 @@ public class SyncFollowupRequest {
   private String kind = "LLM_CHAT";
   private String hospital;
   private String department;
+  private String hospitalAddress;
+  private String phoneMain;
+  private String phoneAppoint;
+  private String doctorName;
+  private String doctorTitle;
+  private String doctorSpecialty;
+  private String sourceUrl;
   private String summary;
 
   @NotEmpty @Valid private List<SyncMessage> messages;
@@ -58,6 +65,62 @@ public class SyncFollowupRequest {
     this.department = department;
   }
 
+  public String getHospitalAddress() {
+    return hospitalAddress;
+  }
+
+  public void setHospitalAddress(String hospitalAddress) {
+    this.hospitalAddress = hospitalAddress;
+  }
+
+  public String getPhoneMain() {
+    return phoneMain;
+  }
+
+  public void setPhoneMain(String phoneMain) {
+    this.phoneMain = phoneMain;
+  }
+
+  public String getPhoneAppoint() {
+    return phoneAppoint;
+  }
+
+  public void setPhoneAppoint(String phoneAppoint) {
+    this.phoneAppoint = phoneAppoint;
+  }
+
+  public String getDoctorName() {
+    return doctorName;
+  }
+
+  public void setDoctorName(String doctorName) {
+    this.doctorName = doctorName;
+  }
+
+  public String getDoctorTitle() {
+    return doctorTitle;
+  }
+
+  public void setDoctorTitle(String doctorTitle) {
+    this.doctorTitle = doctorTitle;
+  }
+
+  public String getDoctorSpecialty() {
+    return doctorSpecialty;
+  }
+
+  public void setDoctorSpecialty(String doctorSpecialty) {
+    this.doctorSpecialty = doctorSpecialty;
+  }
+
+  public String getSourceUrl() {
+    return sourceUrl;
+  }
+
+  public void setSourceUrl(String sourceUrl) {
+    this.sourceUrl = sourceUrl;
+  }
+
   public String getSummary() {
     return summary;
   }
@@ -77,6 +140,8 @@ public class SyncFollowupRequest {
   public static class SyncMessage {
     @NotBlank private String role;
     @NotBlank private String content;
+    /** 用户上传图片（data URL），可选 */
+    private String image;
 
     public String getRole() {
       return role;
@@ -92,6 +157,14 @@ public class SyncFollowupRequest {
 
     public void setContent(String content) {
       this.content = content;
+    }
+
+    public String getImage() {
+      return image;
+    }
+
+    public void setImage(String image) {
+      this.image = image;
     }
   }
 }

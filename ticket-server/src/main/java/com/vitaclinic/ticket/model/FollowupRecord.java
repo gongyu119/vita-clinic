@@ -15,6 +15,18 @@ public class FollowupRecord {
   private String kind;
   private String hospital;
   private String department;
+  /** 医院公开地址（可官网核对） */
+  private String hospitalAddress;
+  /** 医院总机 / 服务热线 */
+  private String phoneMain;
+  /** 预约挂号电话（多为 114 或医院预约专线） */
+  private String phoneAppoint;
+  private String doctorName;
+  private String doctorTitle;
+  /** 医生公开擅长方向 */
+  private String doctorSpecialty;
+  /** 信息来源链接（医院/科室/医生介绍页） */
+  private String sourceUrl;
   private String summary;
   /** FOLLOWING | DONE */
   private String status;
@@ -76,6 +88,62 @@ public class FollowupRecord {
 
   public void setDepartment(String department) {
     this.department = department;
+  }
+
+  public String getHospitalAddress() {
+    return hospitalAddress;
+  }
+
+  public void setHospitalAddress(String hospitalAddress) {
+    this.hospitalAddress = hospitalAddress;
+  }
+
+  public String getPhoneMain() {
+    return phoneMain;
+  }
+
+  public void setPhoneMain(String phoneMain) {
+    this.phoneMain = phoneMain;
+  }
+
+  public String getPhoneAppoint() {
+    return phoneAppoint;
+  }
+
+  public void setPhoneAppoint(String phoneAppoint) {
+    this.phoneAppoint = phoneAppoint;
+  }
+
+  public String getDoctorName() {
+    return doctorName;
+  }
+
+  public void setDoctorName(String doctorName) {
+    this.doctorName = doctorName;
+  }
+
+  public String getDoctorTitle() {
+    return doctorTitle;
+  }
+
+  public void setDoctorTitle(String doctorTitle) {
+    this.doctorTitle = doctorTitle;
+  }
+
+  public String getDoctorSpecialty() {
+    return doctorSpecialty;
+  }
+
+  public void setDoctorSpecialty(String doctorSpecialty) {
+    this.doctorSpecialty = doctorSpecialty;
+  }
+
+  public String getSourceUrl() {
+    return sourceUrl;
+  }
+
+  public void setSourceUrl(String sourceUrl) {
+    this.sourceUrl = sourceUrl;
   }
 
   public String getSummary() {

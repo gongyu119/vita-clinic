@@ -14,6 +14,10 @@ public interface FollowupRepository extends JpaRepository<FollowupEntity, String
 
   Optional<FollowupEntity> findByUserIdAndSourceSessionId(String userId, String sourceSessionId);
 
+  java.util.List<FollowupEntity> findByUserIdAndKind(String userId, String kind);
+
+  Optional<FollowupEntity> findFirstByUserIdAndTitle(String userId, String title);
+
   long countByUserId(String userId);
 
   @Query(

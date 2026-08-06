@@ -99,6 +99,27 @@ public class FollowupStore {
     entity.setKind(payload.kind());
     entity.setHospital(payload.hospital());
     entity.setDepartment(payload.department());
+    if (payload.hospitalAddress() != null) {
+      entity.setHospitalAddress(payload.hospitalAddress());
+    }
+    if (payload.phoneMain() != null) {
+      entity.setPhoneMain(payload.phoneMain());
+    }
+    if (payload.phoneAppoint() != null) {
+      entity.setPhoneAppoint(payload.phoneAppoint());
+    }
+    if (payload.doctorName() != null) {
+      entity.setDoctorName(payload.doctorName());
+    }
+    if (payload.doctorTitle() != null) {
+      entity.setDoctorTitle(payload.doctorTitle());
+    }
+    if (payload.doctorSpecialty() != null) {
+      entity.setDoctorSpecialty(payload.doctorSpecialty());
+    }
+    if (payload.sourceUrl() != null) {
+      entity.setSourceUrl(payload.sourceUrl());
+    }
     entity.setSummary(payload.summary());
     entity.setMessages(new ArrayList<>(payload.messages()));
     entity.setUpdatedAt(now);
@@ -190,9 +211,58 @@ public class FollowupStore {
     return toRecord(followupRepository.save(toEntity(record)));
   }
 
+  /** 按标题更新演示用户的医院公开信息（用于已有库补齐字段） */
+  @Transactional
+  public boolean enrichHospitalMeta(String userId, String title, HospitalMeta meta, List<ChatMessage> messages) {
+    Optional<FollowupEntity> existing = followupRepository.findFirstByUserIdAndTitle(userId, title);
+    if (existing.isEmpty()) {
+      return false;
+    }
+    FollowupEntity entity = existing.get();
+    if (!"HOSPITAL".equals(entity.getKind())) {
+      return false;
+    }
+    entity.setHospital(meta.hospital());
+    entity.setDepartment(meta.department());
+    entity.setHospitalAddress(meta.hospitalAddress());
+    entity.setPhoneMain(meta.phoneMain());
+    entity.setPhoneAppoint(meta.phoneAppoint());
+    entity.setDoctorName(meta.doctorName());
+    entity.setDoctorTitle(meta.doctorTitle());
+    entity.setDoctorSpecialty(meta.doctorSpecialty());
+    entity.setSourceUrl(meta.sourceUrl());
+    if (meta.summary() != null && !meta.summary().isBlank()) {
+      entity.setSummary(meta.summary());
+    }
+    if (messages != null && !messages.isEmpty()) {
+      entity.setMessages(new ArrayList<>(messages));
+    }
+    entity.setUpdatedAt(Instant.now());
+    followupRepository.save(entity);
+    return true;
+  }
+
   public long countByUser(String userId) {
     return followupRepository.countByUserId(userId);
   }
+
+  public long countHospitalMissingDoctor(String userId) {
+    return followupRepository.findByUserIdAndKind(userId, "HOSPITAL").stream()
+        .filter(e -> e.getDoctorName() == null || e.getDoctorName().isBlank())
+        .count();
+  }
+
+  public record HospitalMeta(
+      String hospital,
+      String department,
+      String hospitalAddress,
+      String phoneMain,
+      String phoneAppoint,
+      String doctorName,
+      String doctorTitle,
+      String doctorSpecialty,
+      String sourceUrl,
+      String summary) {}
 
   public record SyncPayload(
       String sourceSessionId,
@@ -201,7 +271,14 @@ public class FollowupStore {
       String hospital,
       String department,
       String summary,
-      List<ChatMessage> messages) {}
+      List<ChatMessage> messages,
+      String hospitalAddress,
+      String phoneMain,
+      String phoneAppoint,
+      String doctorName,
+      String doctorTitle,
+      String doctorSpecialty,
+      String sourceUrl) {}
 
   private String displayNameOf(String userId) {
     return userRepository
@@ -238,6 +315,13 @@ public class FollowupStore {
     record.setKind(entity.getKind());
     record.setHospital(entity.getHospital());
     record.setDepartment(entity.getDepartment());
+    record.setHospitalAddress(entity.getHospitalAddress());
+    record.setPhoneMain(entity.getPhoneMain());
+    record.setPhoneAppoint(entity.getPhoneAppoint());
+    record.setDoctorName(entity.getDoctorName());
+    record.setDoctorTitle(entity.getDoctorTitle());
+    record.setDoctorSpecialty(entity.getDoctorSpecialty());
+    record.setSourceUrl(entity.getSourceUrl());
     record.setSummary(entity.getSummary());
     record.setStatus(entity.getStatus());
     record.setCreatedAt(entity.getCreatedAt());
@@ -255,6 +339,13 @@ public class FollowupStore {
     entity.setKind(record.getKind());
     entity.setHospital(record.getHospital());
     entity.setDepartment(record.getDepartment());
+    entity.setHospitalAddress(record.getHospitalAddress());
+    entity.setPhoneMain(record.getPhoneMain());
+    entity.setPhoneAppoint(record.getPhoneAppoint());
+    entity.setDoctorName(record.getDoctorName());
+    entity.setDoctorTitle(record.getDoctorTitle());
+    entity.setDoctorSpecialty(record.getDoctorSpecialty());
+    entity.setSourceUrl(record.getSourceUrl());
     entity.setSummary(record.getSummary());
     entity.setStatus(record.getStatus());
     entity.setCreatedAt(record.getCreatedAt());

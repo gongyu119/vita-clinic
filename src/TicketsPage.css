@@ -469,7 +469,7 @@
 }
 
 .fu-drawer {
-  width: min(460px, 100vw);
+  width: min(520px, 100vw);
   height: 100%;
   background: #f7fbfe;
   border-left: 1px solid var(--tk-line);
@@ -579,9 +579,154 @@
   color: var(--tk-text);
 }
 
+.fu-bubble-image {
+  display: block;
+  max-width: min(240px, 100%);
+  max-height: 200px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid #d7e6f2;
+  margin: 2px 0 4px;
+}
+
 .fu-bubble--user {
   background: #eef7fd;
   border-color: #cfe3f4;
+}
+
+.fu-bubble--doctor {
+  background: #f3faf4;
+  border-color: #cfe8d4;
+}
+
+.fu-hospital-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--tk-mute);
+  line-height: 1.35;
+  max-width: 160px;
+}
+
+.fu-hospital-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fff8e8;
+  border: 1px solid #f0e0b8;
+  color: #7a6230;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.fu-hospital-note strong {
+  font-weight: 700;
+}
+
+.fu-hospital-card,
+.fu-doctor-card {
+  margin: 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid #e4eef6;
+  display: grid;
+  gap: 6px;
+}
+
+.fu-hospital-name {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+  color: var(--tk-text);
+}
+
+.fu-hospital-dept {
+  margin: 0;
+  font-size: 13px;
+  color: var(--tk-blue);
+  font-weight: 600;
+}
+
+.fu-hospital-line {
+  margin: 0;
+  font-size: 13px;
+  color: #4d6b84;
+  line-height: 1.45;
+  display: grid;
+  gap: 2px;
+}
+
+.fu-hospital-line span {
+  font-size: 11px;
+  color: var(--tk-mute);
+}
+
+.fu-hospital-phones {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.fu-phone-chip {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #eef7fd;
+  border: 1px solid #cfe3f4;
+  text-decoration: none;
+  color: inherit;
+}
+
+.fu-phone-chip--soft {
+  background: #f5f8fb;
+  border-color: #e4eef6;
+}
+
+.fu-phone-chip small {
+  font-size: 11px;
+  color: var(--tk-mute);
+}
+
+.fu-phone-chip strong {
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  color: var(--tk-text);
+}
+
+.fu-doctor-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.fu-doctor-head strong {
+  font-size: 16px;
+}
+
+.fu-doctor-head span {
+  font-size: 12px;
+  color: #4d6b84;
+}
+
+.fu-doctor-specialty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #4d6b84;
+}
+
+.fu-source-link {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tk-blue);
+  text-decoration: none;
+}
+
+.fu-source-link:hover {
+  text-decoration: underline;
 }
 
 .fu-edit-dialog {

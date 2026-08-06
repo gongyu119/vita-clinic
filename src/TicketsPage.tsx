@@ -28,12 +28,19 @@ type FollowupListItem = {
   fromLiveChat?: boolean
 }
 
-type ChatMessage = { role: string; content: string }
+type ChatMessage = { role: string; content: string; image?: string }
 
 type FollowupDetail = FollowupListItem & {
   userId: string
   messages: ChatMessage[]
   sourceSessionId?: string | null
+  hospitalAddress?: string | null
+  phoneMain?: string | null
+  phoneAppoint?: string | null
+  doctorName?: string | null
+  doctorTitle?: string | null
+  doctorSpecialty?: string | null
+  sourceUrl?: string | null
 }
 
 type ActivityItem = {
@@ -60,7 +67,7 @@ type Props = {
     prompt?: string
     resumeSessionId?: string
     resumeTitle?: string
-    resumeMessages?: Array<{ role: string; content: string }>
+    resumeMessages?: Array<{ role: string; content: string; image?: string }>
   }) => void
   /** 档案标题修改后，同步到左侧问诊会话列表 */
   onArchiveTitleChange?: (opts: { sessionId: string; title: string }) => void
@@ -562,6 +569,9 @@ export default function TicketsPage({ onGoConsult, onArchiveTitleChange }: Props
                       </span>
                       {item.fromLiveChat && <span className="fu-kind fu-kind--live">来自问诊</span>}
                     </div>
+                    {item.kind === 'HOSPITAL' && item.hospital ? (
+                      <div className="fu-hospital-hint">{item.hospital}</div>
+                    ) : null}
                   </td>
                   <td>
                     <span
@@ -684,6 +694,111 @@ export default function TicketsPage({ onGoConsult, onArchiveTitleChange }: Props
 
             {detailLoading || !detail ? (
               <p className="tk-empty">正在加载对话…</p>
+            ) : detail.kind === 'HOSPITAL' ? (
+              <>
+                <dl className="tk-meta">
+                  <div>
+                    <dt>编号</dt>
+                    <dd>{detail.id}</dd>
+                  </div>
+                  <div>
+                    <dt>类型</dt>
+                    <dd>{KIND_LABEL[detail.kind]}</dd>
+                  </div>
+                  <div>
+                    <dt>状态</dt>
+                    <dd>{STATUS_LABEL[detail.status]}</dd>
+                  </div>
+                </dl>
+
+                <p className="fu-detail-summary">{detail.summary}</p>
+                <p className="fu-hospital-note">
+                  医院、科室、电话与医生名片摘自公开网页，可点链接核对；下方对话为
+                  <strong>演示病历</strong>
+                  ，不是真实就诊记录。
+                </p>
+
+                <section className="fu-hospital-card" aria-label="就诊机构信息">
+                  <p className="tk-section-label">就诊机构</p>
+                  <h3 className="fu-hospital-name">{detail.hospital || '—'}</h3>
+                  <p className="fu-hospital-dept">{detail.department || '—'}</p>
+                  {detail.hospitalAddress ? (
+                    <p className="fu-hospital-line">
+                      <span>地址</span>
+                      {detail.hospitalAddress}
+                    </p>
+                  ) : null}
+                  <div className="fu-hospital-phones">
+                    {detail.phoneMain ? (
+                      <a
+                        className="fu-phone-chip"
+                        href={`tel:${detail.phoneMain.replace(/[^\d+]/g, '')}`}
+                      >
+                        <small>服务热线 / 总机</small>
+                        <strong>{detail.phoneMain}</strong>
+                      </a>
+                    ) : null}
+                    {detail.phoneAppoint ? (
+                      <div className="fu-phone-chip fu-phone-chip--soft">
+                        <small>预约挂号</small>
+                        <strong>{detail.phoneAppoint}</strong>
+                      </div>
+                    ) : null}
+                  </div>
+                </section>
+
+                <section className="fu-doctor-card" aria-label="医生信息">
+                  <p className="tk-section-label">医生信息</p>
+                  <div className="fu-doctor-head">
+                    <strong>{detail.doctorName || '出诊医师待确认'}</strong>
+                    {detail.doctorTitle ? <span>{detail.doctorTitle}</span> : null}
+                  </div>
+                  {detail.doctorSpecialty ? (
+                    <p className="fu-doctor-specialty">擅长：{detail.doctorSpecialty}</p>
+                  ) : null}
+                  {detail.sourceUrl ? (
+                    <a
+                      className="fu-source-link"
+                      href={detail.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      查看公开来源页 ↗
+                    </a>
+                  ) : null}
+                </section>
+
+                <div className="tk-action-row" style={{ marginBottom: 12 }}>
+                  <button
+                    type="button"
+                    className="tk-btn tk-btn-primary"
+                    onClick={() => {
+                      setDetailOpen(false)
+                      const hospitalHint = [detail.hospital, detail.department, detail.doctorName]
+                        .filter(Boolean)
+                        .join(' · ')
+                      onGoConsult({
+                        prompt: `我刚在「${detail.title}」相关门诊随访（${hospitalHint}）。请帮我整理复诊要注意的问题清单，不要给出处方。`,
+                      })
+                    }}
+                  >
+                    带着医嘱问小维
+                  </button>
+                </div>
+
+                <p className="tk-section-label">医患对话（演示）</p>
+                <ul className="fu-thread-list">
+                  {detail.messages.map((msg, index) => (
+                    <li
+                      key={`${detail.id}-${index}`}
+                      className={`fu-bubble fu-bubble--${msg.role === 'user' ? 'user' : 'doctor'}`}
+                    >
+                      <span>{msg.role === 'user' ? '患者' : '门诊医生'}</span>
+                      <p>{msg.content}</p>
+                    </li>
+                  ))}
+                </ul>
+              </>
             ) : (
               <>
                 <dl className="tk-meta">
@@ -701,11 +816,6 @@ export default function TicketsPage({ onGoConsult, onArchiveTitleChange }: Props
                   </div>
                 </dl>
                 <p className="fu-detail-summary">{detail.summary}</p>
-                {detail.kind === 'HOSPITAL' && (
-                  <p className="tk-muted">
-                    {[detail.hospital, detail.department].filter(Boolean).join(' · ') || '医院问诊'}
-                  </p>
-                )}
                 <div className="tk-action-row" style={{ marginBottom: 12 }}>
                   <button
                     type="button"
@@ -718,6 +828,7 @@ export default function TicketsPage({ onGoConsult, onArchiveTitleChange }: Props
                         resumeMessages: detail.messages.map((m) => ({
                           role: m.role,
                           content: m.content,
+                          ...(m.image ? { image: m.image } : {}),
                         })),
                       })
                     }}
@@ -732,7 +843,10 @@ export default function TicketsPage({ onGoConsult, onArchiveTitleChange }: Props
                       key={`${detail.id}-${index}`}
                       className={`fu-bubble fu-bubble--${msg.role}`}
                     >
-                      <span>{msg.role === 'user' ? '我' : '小维 / 医生侧记录'}</span>
+                      <span>{msg.role === 'user' ? '我' : '小维'}</span>
+                      {msg.image ? (
+                        <img className="fu-bubble-image" src={msg.image} alt="问诊上传图片" />
+                      ) : null}
                       <p>{msg.content}</p>
                     </li>
                   ))}

@@ -5,6 +5,10 @@ server:
       charset: UTF-8
       enabled: true
       force: true
+  # 问诊同步可能带压缩后的图片 data URL，适当放宽 POST 上限
+  tomcat:
+    max-http-form-post-size: 20MB
+    max-swallow-size: 20MB
 
 spring:
   application:
@@ -23,5 +27,12 @@ spring:
       hibernate:
         format_sql: true
     open-in-view: false
+
+# 站内通知自动过期：已读 2 天、未读最长 7 天；每 30 分钟清理一次
+vita:
+  notifications:
+    read-ttl-hours: 48
+    unread-ttl-hours: 168
+    cleanup-interval-ms: 1800000
 
 # 工单编号：网站-AI协作-企业级智能工单协作系统
