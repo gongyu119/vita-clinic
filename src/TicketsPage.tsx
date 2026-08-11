@@ -6,6 +6,7 @@ import {
   saveFollowupUser,
   type FollowupAuthUser,
 } from './followupAuth'
+import { resolveHospitalImage } from './hospitalImages'
 import './TicketsPage.css'
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50] as const
@@ -41,6 +42,7 @@ type FollowupDetail = FollowupListItem & {
   doctorTitle?: string | null
   doctorSpecialty?: string | null
   sourceUrl?: string | null
+  imageUrl?: string | null
 }
 
 type ActivityItem = {
@@ -68,6 +70,7 @@ type Props = {
     resumeSessionId?: string
     resumeTitle?: string
     resumeMessages?: Array<{ role: string; content: string; image?: string }>
+    resumeStatus?: FollowupStatus
   }) => void
   /** 档案标题修改后，同步到左侧问诊会话列表 */
   onArchiveTitleChange?: (opts: { sessionId: string; title: string }) => void
@@ -719,32 +722,54 @@ export default function TicketsPage({ onGoConsult, onArchiveTitleChange }: Props
                 </p>
 
                 <section className="fu-hospital-card" aria-label="就诊机构信息">
-                  <p className="tk-section-label">就诊机构</p>
-                  <h3 className="fu-hospital-name">{detail.hospital || '—'}</h3>
-                  <p className="fu-hospital-dept">{detail.department || '—'}</p>
-                  {detail.hospitalAddress ? (
-                    <p className="fu-hospital-line">
-                      <span>地址</span>
-                      {detail.hospitalAddress}
-                    </p>
-                  ) : null}
-                  <div className="fu-hospital-phones">
-                    {detail.phoneMain ? (
-                      <a
-                        className="fu-phone-chip"
-                        href={`tel:${detail.phoneMain.replace(/[^\d+]/g, '')}`}
-                      >
-                        <small>服务热线 / 总机</small>
-                        <strong>{detail.phoneMain}</strong>
-                      </a>
-                    ) : null}
-                    {detail.phoneAppoint ? (
-                      <div className="fu-phone-chip fu-phone-chip--soft">
-                        <small>预约挂号</small>
-                        <strong>{detail.phoneAppoint}</strong>
-                      </div>
-                    ) : null}
-                  </div>
+                  {(() => {
+                    const cover = resolveHospitalImage(detail.hospital, detail.imageUrl)
+                    return (
+                      <>
+                        {cover ? (
+                          <div className="fu-hospital-cover">
+                            <img src={cover} alt="" />
+                            <div className="fu-hospital-cover-mask">
+                              <p className="tk-section-label">就诊机构</p>
+                              <h3 className="fu-hospital-name">{detail.hospital || '—'}</h3>
+                              <p className="fu-hospital-dept">{detail.department || '—'}</p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="fu-hospital-card-body">
+                            <p className="tk-section-label">就诊机构</p>
+                            <h3 className="fu-hospital-name">{detail.hospital || '—'}</h3>
+                            <p className="fu-hospital-dept">{detail.department || '—'}</p>
+                          </div>
+                        )}
+                        <div className="fu-hospital-card-body">
+                          {detail.hospitalAddress ? (
+                            <p className="fu-hospital-line">
+                              <span>地址</span>
+                              {detail.hospitalAddress}
+                            </p>
+                          ) : null}
+                          <div className="fu-hospital-phones">
+                            {detail.phoneMain ? (
+                              <a
+                                className="fu-phone-chip"
+                                href={`tel:${detail.phoneMain.replace(/[^\d+]/g, '')}`}
+                              >
+                                <small>服务热线 / 总机</small>
+                                <strong>{detail.phoneMain}</strong>
+                              </a>
+                            ) : null}
+                            {detail.phoneAppoint ? (
+                              <div className="fu-phone-chip fu-phone-chip--soft">
+                                <small>预约挂号</small>
+                                <strong>{detail.phoneAppoint}</strong>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      </>
+                    )
+                  })()}
                 </section>
 
                 <section className="fu-doctor-card" aria-label="医生信息">
@@ -825,6 +850,7 @@ export default function TicketsPage({ onGoConsult, onArchiveTitleChange }: Props
                       onGoConsult({
                         resumeSessionId: detail.sourceSessionId || detail.id,
                         resumeTitle: detail.title,
+                        resumeStatus: detail.status,
                         resumeMessages: detail.messages.map((m) => ({
                           role: m.role,
                           content: m.content,

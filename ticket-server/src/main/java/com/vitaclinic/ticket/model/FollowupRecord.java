@@ -27,6 +27,8 @@ public class FollowupRecord {
   private String doctorSpecialty;
   /** 信息来源链接（医院/科室/医生介绍页） */
   private String sourceUrl;
+  /** 医院卡片封面（public/hospitals） */
+  private String imageUrl;
   private String summary;
   /** FOLLOWING | DONE */
   private String status;
@@ -144,6 +146,14 @@ public class FollowupRecord {
 
   public void setSourceUrl(String sourceUrl) {
     this.sourceUrl = sourceUrl;
+  }
+
+  public String getImageUrl() {
+    return imageUrl;
+  }
+
+  public void setImageUrl(String imageUrl) {
+    this.imageUrl = imageUrl;
   }
 
   public String getSummary() {

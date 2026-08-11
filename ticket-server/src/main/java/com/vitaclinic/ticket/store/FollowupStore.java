@@ -87,6 +87,7 @@ public class FollowupStore {
 
     boolean isNew = existing == null;
     FollowupEntity entity = existing != null ? existing : new FollowupEntity();
+    String oldStatus = isNew ? null : entity.getStatus();
     if (isNew) {
       entity.setId("LIVE-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
       entity.setUserId(userId);
@@ -120,13 +121,31 @@ public class FollowupStore {
     if (payload.sourceUrl() != null) {
       entity.setSourceUrl(payload.sourceUrl());
     }
+    if (payload.imageUrl() != null) {
+      entity.setImageUrl(payload.imageUrl());
+    }
     entity.setSummary(payload.summary());
     entity.setMessages(new ArrayList<>(payload.messages()));
+
+    String nextStatus = resolveSyncStatus(payload.status(), oldStatus, isNew);
+    boolean statusChanged = oldStatus == null || !nextStatus.equals(oldStatus);
+    entity.setStatus(nextStatus);
     entity.setUpdatedAt(now);
     FollowupRecord saved = toRecord(followupRepository.save(entity));
 
     String actorName = displayNameOf(userId);
-    String detail = isNew ? "问诊同步创建档案" : "问诊同步更新档案内容";
+    String detail;
+    if (isNew) {
+      detail = "问诊同步创建档案（" + statusLabel(nextStatus) + "）";
+    } else if (statusChanged) {
+      detail =
+          "问诊同步更新档案内容；状态："
+              + statusLabel(oldStatus)
+              + " → "
+              + statusLabel(nextStatus);
+    } else {
+      detail = "问诊同步更新档案内容";
+    }
     auditStore.record(
         saved.getId(),
         userId,
@@ -138,6 +157,23 @@ public class FollowupStore {
         actorName + " " + detail);
 
     return saved;
+  }
+
+  /**
+   * 同步状态规则：显式传入优先；新建默认随访中；未传则保留原状态。
+   * 「已结束后继续问诊」由前端再次同步时传入 FOLLOWING。
+   */
+  private static String resolveSyncStatus(String requested, String oldStatus, boolean isNew) {
+    if (requested != null && !requested.isBlank()) {
+      String next = requested.trim().toUpperCase();
+      if ("DONE".equals(next) || "FOLLOWING".equals(next)) {
+        return next;
+      }
+    }
+    if (isNew) {
+      return "FOLLOWING";
+    }
+    return oldStatus == null || oldStatus.isBlank() ? "FOLLOWING" : oldStatus;
   }
 
   @Transactional
@@ -278,7 +314,9 @@ public class FollowupStore {
       String doctorName,
       String doctorTitle,
       String doctorSpecialty,
-      String sourceUrl) {}
+      String sourceUrl,
+      String imageUrl,
+      String status) {}
 
   private String displayNameOf(String userId) {
     return userRepository
@@ -322,6 +360,7 @@ public class FollowupStore {
     record.setDoctorTitle(entity.getDoctorTitle());
     record.setDoctorSpecialty(entity.getDoctorSpecialty());
     record.setSourceUrl(entity.getSourceUrl());
+    record.setImageUrl(entity.getImageUrl());
     record.setSummary(entity.getSummary());
     record.setStatus(entity.getStatus());
     record.setCreatedAt(entity.getCreatedAt());
@@ -346,6 +385,7 @@ public class FollowupStore {
     entity.setDoctorTitle(record.getDoctorTitle());
     entity.setDoctorSpecialty(record.getDoctorSpecialty());
     entity.setSourceUrl(record.getSourceUrl());
+    entity.setImageUrl(record.getImageUrl());
     entity.setSummary(record.getSummary());
     entity.setStatus(record.getStatus());
     entity.setCreatedAt(record.getCreatedAt());

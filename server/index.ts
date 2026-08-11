@@ -77,6 +77,25 @@ function contentText(content: MessageContent): string {
     .trim()
 }
 
+/** Hospital 匹配用：合并近几轮用户原话，避免追问「挂什么科」时丢掉症状上下文 */
+function hospitalMatchQuery(messages: ChatMessage[]): string {
+  const userTexts = messages
+    .filter((m) => m.role === 'user')
+    .slice(-8)
+    .map((m) => contentText(m.content))
+    .filter(Boolean)
+  return userTexts.join('\n').trim()
+}
+
+/** 优先用最近一句匹配；最近一句没命中再回退历史（防止旧症状污染当前科室） */
+function resolveHospitalMatches(messages: ChatMessage[], latest: string) {
+  const latestHits = matchHospitals(latest)
+  if (latestHits.length) return latestHits
+  const history = hospitalMatchQuery(messages)
+  if (history && history !== latest) return matchHospitals(history)
+  return []
+}
+
 function hasImage(content: MessageContent): boolean {
   return Array.isArray(content) && content.some((part) => part.type === 'image_url')
 }
@@ -164,6 +183,9 @@ function llmRequestBody(
 }
 
 function hospitalFallbackReply(question: string, hospitals: HospitalEntry[]) {
+  if (!hospitals.length) {
+    return 'Hospital 模式只提供公开就医信息。目前还不能从描述里锁定相关科室，请补充主要不适部位或症状（例如咳嗽发热、关节疼痛、皮疹、血压血糖等），我再帮你匹配可核对的医院与门诊信息。'
+  }
   const deptHint = hospitals[0]?.department ?? '相关专科'
   const names = hospitals.map((h) => `${h.hospital}（${h.department}）`).join('、')
   if (/预约|挂号|怎么挂/.test(question)) {
@@ -182,7 +204,7 @@ async function getChatReply(
   if (!latest && !vision) throw new Error('请输入问题或上传图片')
 
   if (mode === 'hospital') {
-    const hospitals = matchHospitals(latest || '感冒')
+    const hospitals = resolveHospitalMatches(messages, latest)
     const followups = buildHospitalFollowups(hospitals)
     const apiKey = process.env.OPENAI_API_KEY
     if (!apiKey) {
@@ -246,9 +268,15 @@ async function streamChat(
   if (!latest && !vision) throw new Error('请输入问题或上传图片')
 
   if (mode === 'hospital') {
-    const hospitals = matchHospitals(latest || '感冒')
+    const matchQuery = hospitalMatchQuery(messages) || latest
+    const hospitals = resolveHospitalMatches(messages, latest)
     const followups = buildHospitalFollowups(hospitals)
-    console.info('[chat] source=hospital', latest.slice(0, 40), `n=${hospitals.length}`)
+    console.info(
+      '[chat] source=hospital',
+      (latest || matchQuery).replace(/\s+/g, ' ').slice(0, 60),
+      `n=${hospitals.length}`,
+      hospitals.map((h) => h.department).join('|'),
+    )
     const apiKey = process.env.OPENAI_API_KEY
     if (!apiKey) {
       const text = hospitalFallbackReply(latest || '请看图片', hospitals)

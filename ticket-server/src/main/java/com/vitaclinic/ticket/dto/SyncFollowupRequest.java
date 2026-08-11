@@ -21,7 +21,10 @@ public class SyncFollowupRequest {
   private String doctorTitle;
   private String doctorSpecialty;
   private String sourceUrl;
+  private String imageUrl;
   private String summary;
+  /** FOLLOWING | DONE，可选；未传时由服务端按规则推断 */
+  private String status;
 
   @NotEmpty @Valid private List<SyncMessage> messages;
 
@@ -121,12 +124,28 @@ public class SyncFollowupRequest {
     this.sourceUrl = sourceUrl;
   }
 
+  public String getImageUrl() {
+    return imageUrl;
+  }
+
+  public void setImageUrl(String imageUrl) {
+    this.imageUrl = imageUrl;
+  }
+
   public String getSummary() {
     return summary;
   }
 
   public void setSummary(String summary) {
     this.summary = summary;
+  }
+
+  public String getStatus() {
+    return status;
+  }
+
+  public void setStatus(String status) {
+    this.status = status;
   }
 
   public List<SyncMessage> getMessages() {

@@ -182,7 +182,9 @@ public class FollowupController {
                 blankToNull(body.getDoctorName()),
                 blankToNull(body.getDoctorTitle()),
                 blankToNull(body.getDoctorSpecialty()),
-                blankToNull(body.getSourceUrl())));
+                blankToNull(body.getSourceUrl()),
+                blankToNull(body.getImageUrl()),
+                blankToNull(body.getStatus())));
 
     return FollowupListItem.from(saved);
   }

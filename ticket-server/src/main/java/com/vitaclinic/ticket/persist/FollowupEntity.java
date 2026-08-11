@@ -57,6 +57,9 @@ public class FollowupEntity {
   @Column(name = "source_url", length = 500)
   private String sourceUrl;
 
+  @Column(name = "image_url", length = 300)
+  private String imageUrl;
+
   @Column(length = 500)
   private String summary;
 
@@ -183,6 +186,14 @@ public class FollowupEntity {
 
   public void setSourceUrl(String sourceUrl) {
     this.sourceUrl = sourceUrl;
+  }
+
+  public String getImageUrl() {
+    return imageUrl;
+  }
+
+  public void setImageUrl(String imageUrl) {
+    this.imageUrl = imageUrl;
   }
 
   public String getSummary() {

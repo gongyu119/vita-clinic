@@ -19,9 +19,23 @@ export type HospitalSyncMeta = {
   doctorTitle?: string
   doctorSpecialty?: string
   sourceUrl?: string
+  imageUrl?: string
 }
 
 export { getFollowupToken }
+
+export type FollowupArchiveStatus = 'FOLLOWING' | 'DONE'
+
+export type SyncFollowupResult = {
+  ok: boolean
+  id?: string
+  status?: FollowupArchiveStatus
+}
+
+function normalizeStatus(value: unknown): FollowupArchiveStatus | undefined {
+  if (value === 'DONE' || value === 'FOLLOWING') return value
+  return undefined
+}
 
 export async function syncConsultSessionToFollowup(input: {
   sourceSessionId: string
@@ -30,9 +44,11 @@ export async function syncConsultSessionToFollowup(input: {
   summary?: string
   kind?: 'LLM_CHAT' | 'HOSPITAL'
   hospitalMeta?: HospitalSyncMeta
-}): Promise<boolean> {
+  /** 随访中 / 已结束；结束问诊或继续问诊时传入 */
+  status?: FollowupArchiveStatus
+}): Promise<SyncFollowupResult> {
   const token = getFollowupToken()
-  if (!token) return false
+  if (!token) return { ok: false }
 
   const messages = input.messages
     .map((m) => ({
@@ -45,7 +61,7 @@ export async function syncConsultSessionToFollowup(input: {
     )
 
   // 至少要有一轮用户提问
-  if (!messages.some((m) => m.role === 'user')) return false
+  if (!messages.some((m) => m.role === 'user')) return { ok: false }
 
   const kind = input.kind ?? 'LLM_CHAT'
   const meta = input.hospitalMeta
@@ -63,6 +79,7 @@ export async function syncConsultSessionToFollowup(input: {
         kind,
         summary: input.summary,
         messages,
+        ...(input.status ? { status: input.status } : {}),
         ...(meta
           ? {
               hospital: meta.hospital,
@@ -74,12 +91,62 @@ export async function syncConsultSessionToFollowup(input: {
               doctorTitle: meta.doctorTitle,
               doctorSpecialty: meta.doctorSpecialty,
               sourceUrl: meta.sourceUrl,
+              imageUrl: meta.imageUrl,
             }
           : {}),
       }),
+    })
+    if (!res.ok) return { ok: false }
+    const body = (await res.json().catch(() => ({}))) as {
+      id?: unknown
+      status?: unknown
+    }
+    return {
+      ok: true,
+      id: typeof body.id === 'string' ? body.id : undefined,
+      status: normalizeStatus(body.status),
+    }
+  } catch {
+    return { ok: false }
+  }
+}
+
+/** 仅更新档案状态（结束问诊失败时的兜底） */
+export async function patchFollowupStatus(
+  id: string,
+  status: FollowupArchiveStatus,
+): Promise<boolean> {
+  const token = getFollowupToken()
+  if (!token || !id.trim()) return false
+  try {
+    const res = await fetch(`/api/followups/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ status }),
     })
     return res.ok
   } catch {
     return false
   }
+}
+
+/** 同步并确保状态落库；若 sync 未改到目标状态则再 PATCH */
+export async function syncConsultSessionWithStatus(input: {
+  sourceSessionId: string
+  title?: string
+  messages: SyncChatMessage[]
+  summary?: string
+  kind?: 'LLM_CHAT' | 'HOSPITAL'
+  status: FollowupArchiveStatus
+}): Promise<boolean> {
+  const synced = await syncConsultSessionToFollowup(input)
+  if (!synced.ok) return false
+  if (synced.status === input.status) return true
+  if (synced.id) {
+    return patchFollowupStatus(synced.id, input.status)
+  }
+  return synced.ok
 }

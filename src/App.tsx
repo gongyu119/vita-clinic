@@ -21,7 +21,11 @@ import {
   type HallExhibitLink,
   type VideoChapterLink,
 } from './crossLinks'
-import { syncConsultSessionToFollowup } from './followupSync'
+import {
+  syncConsultSessionToFollowup,
+  syncConsultSessionWithStatus,
+  type FollowupArchiveStatus,
+} from './followupSync'
 import { getFollowupToken } from './followupAuth'
 import './App.css'
 import './ControlPanel.css'
@@ -272,6 +276,8 @@ type ConsultSession = {
   messages: ChatMessage[]
   createdAt: number
   updatedAt: number
+  /** 诊疗档案状态：随访中 / 已结束 */
+  archiveStatus?: FollowupArchiveStatus
 }
 
 type Viseme = { time: number; value: number }
@@ -287,6 +293,26 @@ const VISEME_AUDIO_OFFSET_SECONDS = 0.22
 
 const PREVIEW_SPEECH = '您好，我是科普助手小维。您可以调节语速、语调和音量后再次试听。'
 const DEFAULT_IMAGE_PROMPT = '请帮我看看这张图片里的内容，并给出健康相关建议。'
+
+/** 用户是否在说「结束问诊」类收尾语（短句 + 无追问） */
+function looksLikeConsultClosing(text: string): boolean {
+  const t = text.replace(/\s+/g, '').trim()
+  if (!t || t.length > 24) return false
+  if (/[？?]/.test(t)) return false
+  if (/(怎么|什么|如何|能否|可以吗|为什么|要不要|还有)/.test(t)) return false
+  return (
+    /谢谢/.test(t) ||
+    /多谢/.test(t) ||
+    /没(?:有)?(?:别的|其他)?问题了/.test(t) ||
+    /没什么问题/.test(t) ||
+    /就这样吧/.test(t) ||
+    /就这些/.test(t) ||
+    /结束(?:本次)?问诊/.test(t) ||
+    /不问了/.test(t) ||
+    /没事了/.test(t) ||
+    /好的谢谢/.test(t)
+  )
+}
 
 function formatMessageTime(at: number) {
   return new Intl.DateTimeFormat('zh-CN', {
@@ -320,7 +346,12 @@ function sessionTitleFromMessages(messages: ChatMessage[]) {
 }
 
 /** 问诊成功后同步到 Java「我的随访」（未登录则跳过）；Hospital 模式不走此自动同步 */
-function syncSessionToJava(sessionId: string, sessionMessages: ChatMessage[], titleHint?: string) {
+function syncSessionToJava(
+  sessionId: string,
+  sessionMessages: ChatMessage[],
+  titleHint?: string,
+  status?: FollowupArchiveStatus,
+) {
   const payloadMessages = sessionMessages
     .filter((item) => item.text.trim() && item.text !== '__generating__')
     .map((item) => ({
@@ -338,6 +369,7 @@ function syncSessionToJava(sessionId: string, sessionMessages: ChatMessage[], ti
     kind: 'LLM_CHAT',
     summary: summaryRaw.length > 36 ? `${summaryRaw.slice(0, 36)}…` : summaryRaw,
     messages: payloadMessages,
+    status: status ?? 'FOLLOWING',
   })
 }
 
@@ -404,6 +436,7 @@ function createConsultSession(mode: ConsultMode = 'agent'): ConsultSession {
     messages: [{ ...hello, id: crypto.randomUUID(), at: now }],
     createdAt: now,
     updatedAt: now,
+    archiveStatus: 'FOLLOWING',
   }
 }
 
@@ -516,6 +549,7 @@ function App() {
   const [noticeUnread, setNoticeUnread] = useState(0)
   const [chatMenuOpen, setChatMenuOpen] = useState(false)
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
+  const [endConfirmOpen, setEndConfirmOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameDraft, setRenameDraft] = useState('')
   const [shareHint, setShareHint] = useState('')
@@ -955,30 +989,34 @@ function App() {
     }
     setSavingHospitalId(hospital.id)
     setHospitalSaveHint('')
-    const ok = await syncConsultSessionToFollowup({
-      sourceSessionId: `hosp-${context.sessionId}-${hospital.id}`,
-      title: `${hospital.department} · ${hospital.hospital}`.slice(0, 40),
-      kind: 'HOSPITAL',
-      summary: `Hospital 导诊推荐：${hospital.hospital} ${hospital.department}（公开信息可核对）`,
-      hospitalMeta: {
-        hospital: hospital.hospital,
-        department: hospital.department,
-        hospitalAddress: hospital.hospitalAddress,
-        phoneMain: hospital.phoneMain,
-        phoneAppoint: hospital.phoneAppoint,
-        doctorName: hospital.doctorName,
-        doctorTitle: hospital.doctorTitle,
-        doctorSpecialty: hospital.doctorSpecialty,
-        sourceUrl: hospital.sourceUrl,
-      },
-      messages: [
-        { role: 'user', content: context.userText || '想了解相关医院' },
-        {
-          role: 'assistant',
-          content: `已为您记录公开就医信息：${hospital.hospital} · ${hospital.department}。地址：${hospital.hospitalAddress}。服务热线：${hospital.phoneMain}。预约：${hospital.phoneAppoint}。医生名片：${hospital.doctorName}（${hospital.doctorTitle}）。来源：${hospital.sourceUrl}`,
+    const ok = (
+      await syncConsultSessionToFollowup({
+        sourceSessionId: `hosp-${context.sessionId}-${hospital.id}`,
+        title: `${hospital.department} · ${hospital.hospital}`.slice(0, 40),
+        kind: 'HOSPITAL',
+        status: 'FOLLOWING',
+        summary: `Hospital 导诊推荐：${hospital.hospital} ${hospital.department}（公开信息可核对）`,
+        hospitalMeta: {
+          hospital: hospital.hospital,
+          department: hospital.department,
+          hospitalAddress: hospital.hospitalAddress,
+          phoneMain: hospital.phoneMain,
+          phoneAppoint: hospital.phoneAppoint,
+          doctorName: hospital.doctorName,
+          doctorTitle: hospital.doctorTitle,
+          doctorSpecialty: hospital.doctorSpecialty,
+          sourceUrl: hospital.sourceUrl,
+          imageUrl: hospital.imageUrl,
         },
-      ],
-    })
+        messages: [
+          { role: 'user', content: context.userText || '想了解相关医院' },
+          {
+            role: 'assistant',
+            content: `已为您记录公开就医信息：${hospital.hospital} · ${hospital.department}。地址：${hospital.hospitalAddress}。服务热线：${hospital.phoneMain}。预约：${hospital.phoneAppoint}。医生名片：${hospital.doctorName}（${hospital.doctorTitle}）。来源：${hospital.sourceUrl}`,
+          },
+        ],
+      })
+    ).ok
     setSavingHospitalId(null)
     setHospitalSaveHint(
       ok ? `已存入诊疗档案：${hospital.hospital}` : '保存失败，请确认已登录且 Java 服务已启动',
@@ -1011,6 +1049,17 @@ function App() {
     if ((!content && !image) || status !== 'ready') return
     const sessionId = activeSessionIdRef.current
     const sessionMessages = sessions.find((item) => item.id === sessionId)?.messages ?? messages
+    const wasDone = sessions.find((item) => item.id === sessionId)?.archiveStatus === 'DONE'
+    // 已结束后继续提问 → 回到随访中
+    if (wasDone) {
+      setSessions((items) =>
+        items.map((session) =>
+          session.id === sessionId
+            ? { ...session, archiveStatus: 'FOLLOWING', updatedAt: nowMs() }
+            : session,
+        ),
+      )
+    }
     // 先拒绝后续 ASR 回填，再停麦并清空输入框
     asrAcceptRef.current = false
     if (recordingRef.current) stopRecording()
@@ -1024,6 +1073,11 @@ function App() {
       image: image ?? undefined,
       at: nowMs(),
     }
+    const maybeAskEnd =
+      !image &&
+      consultModeRef.current === 'agent' &&
+      !wasDone &&
+      looksLikeConsultClosing(userMessage.text)
 
     // 问诊 → 展厅：识别「带我看看 XX」类导览意图，直接跳转并定位（仅 Agent 模式）
     const tour =
@@ -1212,7 +1266,14 @@ function App() {
           ]
           if (consultModeRef.current === 'agent') {
             const titleHint = sessionsRef.current.find((item) => item.id === sessionId)?.title
-            syncSessionToJava(sessionId, finalMessages, titleHint)
+            const archiveStatus: FollowupArchiveStatus = wasDone
+              ? 'FOLLOWING'
+              : (sessionsRef.current.find((item) => item.id === sessionId)?.archiveStatus ??
+                'FOLLOWING')
+            syncSessionToJava(sessionId, finalMessages, titleHint, archiveStatus)
+            if (maybeAskEnd) {
+              setEndConfirmOpen(true)
+            }
           }
           setStatus('ready')
         }
@@ -1302,6 +1363,7 @@ function App() {
           },
         ],
         sessionsRef.current.find((item) => item.id === sessionId)?.title,
+        sessionsRef.current.find((item) => item.id === sessionId)?.archiveStatus ?? 'FOLLOWING',
       )
       setStatus('speaking')
       if (xfyunRef.current && activeSessionIdRef.current === sessionId) {
@@ -1374,24 +1436,133 @@ function App() {
     setActiveSessionId(next.id)
   }
 
+  /** 把当前会话标记为已结束并同步到诊疗档案（清空/删除前先调用） */
+  const markSessionArchiveDone = async (
+    session: ConsultSession,
+    summary = '用户确认结束本次问诊',
+  ): Promise<boolean> => {
+    if (!hasUserDialog(session.messages)) return false
+    if (!getFollowupToken()) return false
+    if (consultModeRef.current !== 'agent') return false
+    const title =
+      session.title && session.title !== '新问诊'
+        ? session.title
+        : sessionTitleFromMessages(session.messages)
+    return syncConsultSessionWithStatus({
+      sourceSessionId: session.id,
+      title,
+      kind: 'LLM_CHAT',
+      status: 'DONE',
+      summary,
+      messages: session.messages
+        .filter((item) => item.text.trim() && item.text !== '__generating__')
+        .map((item) => ({
+          role: item.role as 'user' | 'assistant',
+          content: item.text,
+          ...(item.image ? { image: item.image } : {}),
+        })),
+    })
+  }
+
   const clearCurrentChat = () => {
+    const sessionId = activeSessionIdRef.current
+    const current = sessionsRef.current.find((item) => item.id === sessionId)
+    const snapshot = current
     resetComposer()
     const now = nowMs()
     const hello = consultModeRef.current === 'hospital' ? welcomeHospital : welcome
     setSessions((items) =>
       items.map((session) =>
-        session.id === activeSessionId
+        session.id === sessionId
           ? {
               ...session,
               title: '新问诊',
               messages: [{ ...hello, id: crypto.randomUUID(), at: now }],
               updatedAt: now,
+              archiveStatus: 'DONE',
             }
           : session,
       ),
     )
     setClearConfirmOpen(false)
     setChatMenuOpen(false)
+    if (snapshot && hasUserDialog(snapshot.messages)) {
+      void (async () => {
+        if (!getFollowupToken()) {
+          setShareHint('对话已清空；登录后可把档案标为已结束')
+          window.setTimeout(() => setShareHint(''), 2800)
+          return
+        }
+        const ok = await markSessionArchiveDone(snapshot, '清空对话后标记为已结束')
+        setShareHint(ok ? '对话已清空，档案状态：已结束' : '对话已清空，但档案状态同步失败')
+        window.setTimeout(() => setShareHint(''), 2800)
+      })()
+    }
+  }
+
+  /** 结束本次问诊 → 诊疗档案标记为已结束 */
+  const endConsultSession = async () => {
+    setEndConfirmOpen(false)
+    setChatMenuOpen(false)
+    const sessionId = activeSessionIdRef.current
+    const current = sessionsRef.current.find((item) => item.id === sessionId)
+    if (!current || !hasUserDialog(current.messages)) {
+      setShareHint('请先完成至少一轮问诊')
+      window.setTimeout(() => setShareHint(''), 2200)
+      return
+    }
+    if (current.archiveStatus === 'DONE') {
+      setShareHint('本次问诊已结束')
+      window.setTimeout(() => setShareHint(''), 2200)
+      return
+    }
+    setSessions((items) =>
+      items.map((session) =>
+        session.id === sessionId
+          ? { ...session, archiveStatus: 'DONE', updatedAt: nowMs() }
+          : session,
+      ),
+    )
+    if (!getFollowupToken()) {
+      setShareHint('已本地标记结束；登录「诊疗档案」后可同步')
+      window.setTimeout(() => setShareHint(''), 2800)
+      return
+    }
+    const ok = await markSessionArchiveDone(current, '用户确认结束本次问诊')
+    setShareHint(ok ? '已结束问诊，档案状态：已结束' : '结束失败，请确认已登录且 Java 服务已启动')
+    window.setTimeout(() => setShareHint(''), 2800)
+  }
+
+  /** 删除左侧问诊记录：同步档案为已结束，并移除本地会话 */
+  const deleteConsultSession = (sessionId: string) => {
+    const current = sessionsRef.current.find((item) => item.id === sessionId)
+    if (!current) return
+    const snapshot = current
+    const remaining = sessionsRef.current.filter((item) => item.id !== sessionId)
+    resetComposer()
+    if (remaining.length === 0) {
+      const next = createConsultSession(consultModeRef.current)
+      setSessions([next])
+      setActiveSessionId(next.id)
+    } else {
+      setSessions(remaining)
+      if (activeSessionIdRef.current === sessionId) {
+        const nextActive = [...remaining].sort((a, b) => b.updatedAt - a.updatedAt)[0]
+        setActiveSessionId(nextActive.id)
+      }
+    }
+    if (snapshot && hasUserDialog(snapshot.messages) && consultModeRef.current === 'agent') {
+      void (async () => {
+        if (!getFollowupToken()) {
+          setShareHint('问诊记录已删除；登录后可把档案标为已结束')
+          window.setTimeout(() => setShareHint(''), 2800)
+          return
+        }
+        const ok = await markSessionArchiveDone(snapshot, '删除问诊记录后标记为已结束')
+        setShareHint(ok ? '问诊记录已删除，档案状态：已结束' : '问诊记录已删除，但档案状态同步失败')
+        window.setTimeout(() => setShareHint(''), 2800)
+      })()
+    }
   }
 
   const openRenameDialog = () => {
@@ -1412,7 +1583,12 @@ function App() {
     )
     const current = sessionsRef.current.find((item) => item.id === activeSessionId)
     if (current && hasUserDialog(current.messages)) {
-      syncSessionToJava(activeSessionId, current.messages, nextTitle)
+      syncSessionToJava(
+        activeSessionId,
+        current.messages,
+        nextTitle,
+        current.archiveStatus ?? 'FOLLOWING',
+      )
     }
     setRenameOpen(false)
   }
@@ -1452,7 +1628,7 @@ function App() {
   }, [renameOpen])
 
   useEffect(() => {
-    if (!chatMenuOpen && !clearConfirmOpen && !renameOpen) return
+    if (!chatMenuOpen && !clearConfirmOpen && !renameOpen && !endConfirmOpen) return
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node
       if (chatMenuOpen && chatMenuRef.current && !chatMenuRef.current.contains(target)) {
@@ -1462,6 +1638,7 @@ function App() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       if (clearConfirmOpen) setClearConfirmOpen(false)
+      else if (endConfirmOpen) setEndConfirmOpen(false)
       else if (renameOpen) setRenameOpen(false)
       else setChatMenuOpen(false)
     }
@@ -1471,7 +1648,7 @@ function App() {
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [chatMenuOpen, clearConfirmOpen, renameOpen])
+  }, [chatMenuOpen, clearConfirmOpen, renameOpen, endConfirmOpen])
 
   const syncNavPill = useCallback(() => {
     const nav = navRef.current
@@ -1510,6 +1687,7 @@ function App() {
       resumeSessionId?: string
       resumeTitle?: string
       resumeMessages?: Array<{ role: string; content: string; image?: string }>
+      resumeStatus?: FollowupArchiveStatus
     },
   ) => {
     asrAcceptRef.current = false
@@ -1554,6 +1732,8 @@ function App() {
 
       const resumeId = opts?.resumeSessionId?.trim()
       if (resumeId) {
+        const resumeStatus: FollowupArchiveStatus =
+          opts.resumeStatus === 'DONE' ? 'DONE' : 'FOLLOWING'
         const existing = sessionsRef.current.find((item) => item.id === resumeId)
         if (!existing) {
           const now = nowMs()
@@ -1574,15 +1754,23 @@ function App() {
               hydrated.length > 0 ? hydrated : [{ ...welcome, id: crypto.randomUUID(), at: now }],
             createdAt: now,
             updatedAt: now,
+            archiveStatus: resumeStatus,
           }
           setSessions((items) =>
             [nextSession, ...items.filter((s) => s.id !== resumeId)].slice(0, MAX_CONSULT_SESSIONS),
           )
-        } else if (opts.resumeTitle && opts.resumeTitle !== '新问诊') {
+        } else {
           setSessions((items) =>
             items.map((session) =>
               session.id === resumeId
-                ? { ...session, title: opts.resumeTitle!.slice(0, 24), updatedAt: nowMs() }
+                ? {
+                    ...session,
+                    ...(opts.resumeTitle && opts.resumeTitle !== '新问诊'
+                      ? { title: opts.resumeTitle!.slice(0, 24) }
+                      : {}),
+                    archiveStatus: resumeStatus,
+                    updatedAt: nowMs(),
+                  }
                 : session,
             ),
           )
@@ -1730,6 +1918,7 @@ function App() {
                 resumeSessionId: opts?.resumeSessionId,
                 resumeTitle: opts?.resumeTitle,
                 resumeMessages: opts?.resumeMessages,
+                resumeStatus: opts?.resumeStatus,
               })
             }
             onArchiveTitleChange={({ sessionId, title }) => {
@@ -1860,30 +2049,47 @@ function App() {
                         )
                       const subtitle = !dialogStarted
                         ? '尚未开始对话'
-                        : lastAssistant
-                          ? lastAssistant.text.replace(/\s+/g, ' ').slice(0, 22) +
-                            (lastAssistant.text.length > 22 ? '…' : '')
-                          : '点击切换到此问诊'
+                        : session.archiveStatus === 'DONE'
+                          ? '已结束'
+                          : lastAssistant
+                            ? lastAssistant.text.replace(/\s+/g, ' ').slice(0, 22) +
+                              (lastAssistant.text.length > 22 ? '…' : '')
+                            : '点击切换到此问诊'
                       return (
-                        <button
+                        <div
                           key={session.id}
-                          type="button"
                           role="listitem"
                           className={`session-item${active ? ' is-active' : ''}`}
-                          onClick={() => switchConsultSession(session.id)}
-                          aria-current={active ? 'true' : undefined}
                         >
-                          <span className="session-item-main">
-                            <b>{session.title}</b>
-                            <small>{subtitle}</small>
-                          </span>
-                          <span className="session-item-meta">
-                            <time dateTime={new Date(session.updatedAt).toISOString()}>
-                              {formatSessionStamp(session.updatedAt)}
-                            </time>
-                            {active ? <i className="session-live" aria-hidden="true" /> : null}
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            className="session-item-open"
+                            onClick={() => switchConsultSession(session.id)}
+                            aria-current={active ? 'true' : undefined}
+                          >
+                            <span className="session-item-main">
+                              <b>{session.title}</b>
+                              <small>{subtitle}</small>
+                            </span>
+                            <span className="session-item-meta">
+                              <time dateTime={new Date(session.updatedAt).toISOString()}>
+                                {formatSessionStamp(session.updatedAt)}
+                              </time>
+                              {active ? <i className="session-live" aria-hidden="true" /> : null}
+                            </span>
+                          </button>
+                          {dialogStarted ? (
+                            <button
+                              type="button"
+                              className="session-item-delete"
+                              aria-label={`删除问诊「${session.title}」`}
+                              title="删除并标记已结束"
+                              onClick={() => deleteConsultSession(session.id)}
+                            >
+                              删除
+                            </button>
+                          ) : null}
+                        </div>
                       )
                     })}
                 </div>
@@ -1942,6 +2148,15 @@ function App() {
                   <h2>
                     {activeSession?.title === '新问诊' ? '开始一次健康咨询' : activeSession?.title}
                   </h2>
+                  {activeSession?.archiveStatus === 'DONE' ? (
+                    <p className="consult-archive-badge" role="status">
+                      已结束 · 继续提问将重新进入随访
+                    </p>
+                  ) : hasUserDialog(messages) && consultMode === 'agent' ? (
+                    <p className="consult-archive-badge is-following" role="status">
+                      随访中
+                    </p>
+                  ) : null}
                   <div className="consult-mode-switch" role="tablist" aria-label="问诊模式">
                     <button
                       type="button"
@@ -2007,6 +2222,31 @@ function App() {
                           />
                         </svg>
                         <span>重命名</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={
+                          !hasUserDialog(messages) ||
+                          activeSession?.archiveStatus === 'DONE' ||
+                          consultMode !== 'agent'
+                        }
+                        onClick={() => {
+                          setChatMenuOpen(false)
+                          setEndConfirmOpen(true)
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                          <path
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M9 12l2 2 4-4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"
+                          />
+                        </svg>
+                        <span>结束本次问诊</span>
                       </button>
                       <button
                         type="button"
@@ -2107,7 +2347,7 @@ function App() {
                   >
                     <h3 id="clear-chat-title">清空当前对话？</h3>
                     <p id="clear-chat-desc">
-                      将删除本会话中的全部消息，并恢复为欢迎语。此操作不可撤销。
+                      将删除本会话中的全部消息，并把诊疗档案标记为「已结束」。此操作不可撤销。
                     </p>
                     <div className="chat-confirm-actions">
                       <button
@@ -2119,6 +2359,44 @@ function App() {
                       </button>
                       <button type="button" className="chat-confirm-ok" onClick={clearCurrentChat}>
                         确认清空
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {endConfirmOpen ? (
+                <div
+                  className="chat-confirm-backdrop"
+                  role="presentation"
+                  onClick={() => setEndConfirmOpen(false)}
+                >
+                  <div
+                    className="chat-confirm"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="end-chat-title"
+                    aria-describedby="end-chat-desc"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <h3 id="end-chat-title">结束本次问诊？</h3>
+                    <p id="end-chat-desc">
+                      确认后诊疗档案将标记为「已结束」。之后若继续提问，会自动回到「随访中」。
+                    </p>
+                    <div className="chat-confirm-actions">
+                      <button
+                        type="button"
+                        className="chat-confirm-cancel"
+                        onClick={() => setEndConfirmOpen(false)}
+                      >
+                        暂不结束
+                      </button>
+                      <button
+                        type="button"
+                        className="chat-confirm-primary"
+                        onClick={() => void endConsultSession()}
+                      >
+                        确认结束
                       </button>
                     </div>
                   </div>

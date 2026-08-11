@@ -704,21 +704,35 @@
 
 .session-item {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
+  align-items: stretch;
+  gap: 4px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 4px;
   border: 1px solid transparent;
   border-radius: 14px;
   background: #f5f9fc;
   color: var(--ink);
-  text-align: left;
   transition:
     background 160ms ease,
     border-color 160ms ease,
     box-shadow 160ms ease,
     transform 160ms ease;
+}
+
+.session-item-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .session-item:hover {
@@ -730,6 +744,25 @@
   background: linear-gradient(135deg, #eaf6fd, #dff0fb);
   border-color: rgba(47, 158, 216, 0.35);
   box-shadow: 0 8px 18px rgba(47, 158, 216, 0.12);
+}
+
+.session-item-delete {
+  flex: none;
+  align-self: center;
+  border: 0;
+  background: transparent;
+  font-size: 10px;
+  font-weight: 600;
+  color: #9a4a4a;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.session-item-delete:hover {
+  color: #c0392b;
+  background: rgba(192, 57, 43, 0.08);
 }
 
 .session-item-main {
@@ -1088,6 +1121,18 @@
   font-weight: 700;
   letter-spacing: -0.3px;
   color: var(--ink);
+}
+
+.consult-archive-badge {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #6b7280;
+}
+
+.consult-archive-badge.is-following {
+  color: #1f568c;
 }
 
 .chat-more-wrap {

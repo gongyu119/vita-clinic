@@ -625,12 +625,60 @@
 .fu-hospital-card,
 .fu-doctor-card {
   margin: 0;
-  padding: 12px;
+  padding: 0;
   border-radius: 12px;
   background: #fff;
   border: 1px solid #e4eef6;
   display: grid;
+  gap: 0;
+  overflow: hidden;
+}
+
+.fu-doctor-card {
+  padding: 12px;
   gap: 6px;
+}
+
+.fu-hospital-cover {
+  position: relative;
+  height: 132px;
+  overflow: hidden;
+  background: #0f2a3d;
+}
+
+.fu-hospital-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transform: scale(1.02);
+}
+
+.fu-hospital-cover-mask {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: end;
+  gap: 2px;
+  padding: 12px;
+  background: linear-gradient(180deg, transparent 18%, rgba(8, 24, 38, 0.78) 100%);
+  color: #fff;
+}
+
+.fu-hospital-cover-mask .tk-section-label {
+  color: rgba(255, 255, 255, 0.78);
+  margin: 0;
+}
+
+.fu-hospital-cover-mask .fu-hospital-name,
+.fu-hospital-cover-mask .fu-hospital-dept {
+  color: #fff;
+}
+
+.fu-hospital-card-body {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
 }
 
 .fu-hospital-name {
